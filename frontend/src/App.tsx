@@ -221,6 +221,15 @@ export default function App() {
     return Math.abs(closest.video_timestamp_seconds - currentTime) <= 0.75 ? closest : null;
   }, [frames, currentTime]);
 
+  const activeFrameClassCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const detection of activeFrame?.detections ?? []) {
+      const label = detection.consensus_label || detection.label;
+      counts.set(label, (counts.get(label) ?? 0) + 1);
+    }
+    return Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
+  }, [activeFrame]);
+
   const loadVideos = useCallback(async () => {
     const result = await api<VideoAsset[]>("/api/v1/videos");
     setVideos(result);
@@ -882,33 +891,91 @@ export default function App() {
                         </div>
                       </div>
                       {selectedVideo ? (
-                        <div className="player-wrap">
-                          <div className="video-stage" style={{
-                            aspectRatio: `${selectedVideo.width} / ${selectedVideo.height}`,
-                            maxWidth: selectedVideo.height > selectedVideo.width
-                              ? `${Math.round(650 * selectedVideo.width / selectedVideo.height)}px`
-                              : undefined,
-                          }}>
-                            <video
-                              ref={videoRef}
-                              src={apiUrl(`/api/v1/videos/${selectedVideo.id}/file`)}
-                              controls
-                              playsInline
-                              onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
-                              onLoadedMetadata={(e) => setCurrentTime(e.currentTarget.currentTime)}
-                            />
-                            <canvas
-                              ref={overlayRef}
-                              className={`overlay-canvas ${drawMode ? "drawing" : ""}`}
-                              onClick={onCanvasClick}
-                              style={{ pointerEvents: drawMode ? "auto" : "none" }}
-                            />
-                            <div className="player-timecode">{fmtTime(currentTime)} <span>/</span> {fmtTime(selectedVideo.duration_seconds)}</div>
+                        <div className="player-evidence-layout">
+                          <div className="player-media-column">
+                            <div className="player-wrap">
+                              <div className="video-stage" style={{
+                                aspectRatio: `${selectedVideo.width} / ${selectedVideo.height}`,
+                                maxWidth: selectedVideo.height > selectedVideo.width
+                                  ? `${Math.round(650 * selectedVideo.width / selectedVideo.height)}px`
+                                  : undefined,
+                              }}>
+                                <video
+                                  ref={videoRef}
+                                  src={apiUrl(`/api/v1/videos/${selectedVideo.id}/file`)}
+                                  controls
+                                  playsInline
+                                  onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+                                  onLoadedMetadata={(e) => setCurrentTime(e.currentTarget.currentTime)}
+                                />
+                                <canvas
+                                  ref={overlayRef}
+                                  className={`overlay-canvas ${drawMode ? "drawing" : ""}`}
+                                  onClick={onCanvasClick}
+                                  style={{ pointerEvents: drawMode ? "auto" : "none" }}
+                                />
+                                <div className="player-timecode">{fmtTime(currentTime)} <span>/</span> {fmtTime(selectedVideo.duration_seconds)}</div>
+                              </div>
+                              <div className="player-caption">
+                                <span><CircleDot size={13} /> {activeFrame ? `Frame ${activeFrame.frame_index} · ${activeFrame.detections.length} detections` : "No sampled evidence at this timestamp"}</span>
+                                <span>{selectedVideo.width} × {selectedVideo.height}</span>
+                              </div>
+                            </div>
                           </div>
-                          <div className="player-caption">
-                            <span><CircleDot size={13} /> {activeFrame ? `Frame ${activeFrame.frame_index} · ${activeFrame.detections.length} detections` : "No sampled evidence at this timestamp"}</span>
-                            <span>{selectedVideo.width} × {selectedVideo.height}</span>
-                          </div>
+
+                          <aside className="evidence-rail" aria-label="Replay evidence summary">
+                            <section className="evidence-card">
+                              <div className="evidence-card-heading">
+                                <span>FRAME INTELLIGENCE</span>
+                                <span className={`evidence-state ${activeFrame ? "matched" : ""}`}>{activeFrame ? "MATCHED" : "WAITING"}</span>
+                              </div>
+                              <div className="evidence-primary-value">{activeFrame ? activeFrame.detections.length : "—"}</div>
+                              <div className="evidence-description">
+                                {activeFrame ? `Objects visible in frame ${activeFrame.frame_index}` : "Move playback to a sampled timestamp to inspect detections."}
+                              </div>
+                              {activeFrameClassCounts.length > 0 ? (
+                                <div className="evidence-class-list">
+                                  {activeFrameClassCounts.slice(0, 5).map(([label, count]) => (
+                                    <div className="evidence-class-row" key={label}>
+                                      <div><span>{label}</span><strong>{count}</strong></div>
+                                      <span className="evidence-class-track"><i style={{ width: `${(count / activeFrame!.detections.length) * 100}%` }} /></span>
+                                    </div>
+                                  ))}
+                                </div>
+                              ) : (
+                                <div className="evidence-no-data">{activeFrame ? "No objects detected in this frame." : "Frame-level evidence will appear here."}</div>
+                              )}
+                            </section>
+
+                            <section className="evidence-card">
+                              <div className="evidence-card-heading"><span>SESSION SNAPSHOT</span><span className="evidence-mini-label">CURRENT REPLAY</span></div>
+                              <div className="evidence-stat-grid">
+                                <div><strong>{session?.sampled_frames_count ?? frames.length}</strong><span>Frames</span></div>
+                                <div><strong>{tracks.length}</strong><span>Tracks</span></div>
+                                <div><strong>{events.length}</strong><span>Events</span></div>
+                              </div>
+                            </section>
+
+                            <section className="evidence-card evidence-events">
+                              <div className="evidence-card-heading"><span>SECURITY EVENTS</span><span className="evidence-mini-label">{events.length} RECORDED</span></div>
+                              {events.length > 0 ? (
+                                <div className="evidence-event-list">
+                                  {events.slice(0, 3).map((item) => (
+                                    <button className="evidence-event" key={item.id} onClick={() => seekTo(item.entry_timestamp_seconds)}>
+                                      <span className="evidence-event-icon"><AlertTriangle size={13} /></span>
+                                      <span className="evidence-event-copy">
+                                        <strong>{item.event_type.replaceAll("_", " ")}</strong>
+                                        <span>{item.zone_name} · {fmtTime(item.entry_timestamp_seconds)}</span>
+                                      </span>
+                                      <span className={`evidence-severity ${statusClass(item.severity)}`}>{item.severity}</span>
+                                    </button>
+                                  ))}
+                                </div>
+                              ) : (
+                                <div className="evidence-no-data">No security events recorded for this replay.</div>
+                              )}
+                            </section>
+                          </aside>
                         </div>
                       ) : (
                         <div className="empty-state player-empty"><Video size={30} /><strong>Select a video</strong><span>Upload or choose a source asset to load its replay.</span></div>
