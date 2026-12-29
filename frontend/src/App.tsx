@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, ty
 import {
   Activity, AlertTriangle, ArrowUpRight, Bot, Boxes, Check, ChevronDown,
   CircleDot, FileSearch, Film, FolderOpen, Loader2, MapPin,
-  Play, RefreshCw, Search, Send, Shield, Trash2, Upload, Video, X,
+  PanelLeftClose, PanelLeftOpen, Play, RefreshCw, Search, Send, Shield, Trash2, Upload, Video, X,
 } from "lucide-react";
 import "./styles.css";
 
@@ -149,6 +149,7 @@ function statusClass(value: string) {
 
 export default function App() {
   const [tab, setTab] = useState<"review" | "logs">("review");
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [reviewTab, setReviewTab] = useState<"overview" | "tracks" | "zones" | "analyst">("overview");
   const [videos, setVideos] = useState<VideoAsset[]>([]);
   const [sessions, setSessions] = useState<SurveillanceSession[]>([]);
@@ -695,19 +696,41 @@ export default function App() {
       </header>
 
       <div className="workspace">
-        <aside className="sidebar">
-          <div className="side-section-label">WORKSPACE</div>
-          <button className={`nav-item ${tab === "review" ? "active" : ""}`} onClick={() => setTab("review")}>
+        <aside className={`sidebar ${sidebarCollapsed ? "is-collapsed" : ""}`}>
+          <div className="sidebar-top">
+            <div className="side-section-label">WORKSPACE</div>
+            <button
+              className="sidebar-toggle"
+              type="button"
+              onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
+              aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+              aria-expanded={!sidebarCollapsed}
+              title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+            >
+              {sidebarCollapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
+            </button>
+          </div>
+          <button
+            className={`nav-item ${tab === "review" ? "active" : ""}`}
+            onClick={() => setTab("review")}
+            title="Video review"
+            aria-label="Video review"
+          >
             <Video size={17} /> <span>Video review</span>
           </button>
-          <button className={`nav-item ${tab === "logs" ? "active" : ""}`} onClick={() => setTab("logs")}>
+          <button
+            className={`nav-item ${tab === "logs" ? "active" : ""}`}
+            onClick={() => setTab("logs")}
+            title="Audit & logs"
+            aria-label="Audit & logs"
+          >
             <FileSearch size={17} /> <span>Audit & logs</span>
           </button>
           <div className="sidebar-rule" />
-          <div className="side-section-label">SYSTEM STATUS</div>
-          <div className="system-status"><span className={`status-indicator ${apiConnected ? "" : "offline"}`} /> API connection <strong>{apiConnected ? "ONLINE" : "OFFLINE"}</strong></div>
-          <div className="system-status"><span className={`status-indicator ${agentConfigured ? "" : "amber"}`} /> AI analyst <strong>{agentConfigured ? "CONFIGURED" : "KEY REQUIRED"}</strong></div>
-          <div className="sidebar-footer">
+          <div className="side-section-label sidebar-status-label">SYSTEM STATUS</div>
+          <div className="system-status" title={`API connection: ${apiConnected ? "online" : "offline"}`}><span className={`status-indicator ${apiConnected ? "" : "offline"}`} /> API connection <strong>{apiConnected ? "ONLINE" : "OFFLINE"}</strong></div>
+          <div className="system-status" title={`AI analyst: ${agentConfigured ? "configured" : "key required"}`}><span className={`status-indicator ${agentConfigured ? "" : "amber"}`} /> AI analyst <strong>{agentConfigured ? "CONFIGURED" : "KEY REQUIRED"}</strong></div>
+          <div className="sidebar-footer" title="Replay mode · 1 frame per second">
             <div className="sidebar-footer-icon"><Activity size={16} /></div>
             <div><strong>Replay mode</strong><span>1 frame / second</span></div>
           </div>
