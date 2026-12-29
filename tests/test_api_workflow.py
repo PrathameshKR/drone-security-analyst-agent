@@ -278,7 +278,11 @@ def test_saved_video_polygon_is_inherited_and_generates_live_entry_alert(tmp_pat
 
         queued = client.post(f"/api/v1/sessions/{session_id}/process")
         assert queued.status_code == 200, queued.text
-        assert queued.json()["status"] == "completed"
+        assert queued.json()["status"] in {"queued", "processing"}
+
+        final_state = client.get(f"/api/v1/sessions/{session_id}")
+        assert final_state.status_code == 200, final_state.text
+        assert final_state.json()["status"] == "completed"
 
         event_response = client.get(f"/api/v1/sessions/{session_id}/events")
         assert event_response.status_code == 200, event_response.text
