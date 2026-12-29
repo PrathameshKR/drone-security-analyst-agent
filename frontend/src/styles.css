@@ -927,7 +927,7 @@ input:focus, select:focus, textarea:focus { border-color: #0f766e; box-shadow: 0
   transform: translate(-50%, -50%);
   margin: 0;
   color: #1e293b;
-  font: 700 17px/1.2 "Manrope", sans-serif;
+  font: 700 17px/1.2 "DM Sans", sans-serif;
   letter-spacing: -.035em;
   white-space: nowrap;
   pointer-events: none;
