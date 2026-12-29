@@ -141,6 +141,7 @@ class TelemetrySample(Base):
     altitude_m: Mapped[float] = mapped_column(Float, nullable=False)
     speed_mps: Mapped[float] = mapped_column(Float, nullable=False)
     heading_degrees: Mapped[float] = mapped_column(Float, nullable=False)
+    location_label: Mapped[str | None] = mapped_column(String(80), nullable=True)
     source: Mapped[str] = mapped_column(String(24), default="simulated", nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, nullable=False
