@@ -305,3 +305,145 @@ select:focus, input:focus, textarea:focus { border-color: #55bdd1; box-shadow: 0
   .frame-search-form { grid-template-columns: 1fr; }
   .frame-search-help { grid-column: auto; }
 }
+
+
+/* Review workspace navigation */
+.review-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  margin: 0 0 16px;
+  padding: 5px;
+  background: #0b1929;
+  border: 1px solid #20344b;
+  border-radius: 9px;
+}
+.review-tabs button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 13px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: #8196ad;
+  white-space: nowrap;
+  font-size: 10px;
+  font-weight: 600;
+}
+.review-tabs button:hover { color: #dcebf6; background: #12243a; }
+.review-tabs button.active {
+  color: #dffaff;
+  border-color: rgba(71,200,223,.28);
+  background: rgba(71,200,223,.10);
+}
+.review-tabs button.active svg { color: var(--cyan); }
+.review-tabs button span {
+  min-width: 18px;
+  padding: 2px 5px;
+  border: 1px solid #30465d;
+  border-radius: 4px;
+  color: #9cb1c6;
+  background: #172a40;
+  font: 8px var(--mono);
+}
+.workspace-panel { min-height: 300px; }
+.zone-workspace { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 14px; align-items: start; }
+
+/* Video library row actions */
+.video-card {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 4px 5px 4px 4px;
+  background: transparent;
+}
+.video-card:hover { background: #13263c; }
+.video-card.selected { background: rgba(71,200,223,.075); border-color: rgba(71,200,223,.25); }
+.video-card-select {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  padding: 4px;
+  background: transparent;
+  text-align: left;
+  color: inherit;
+}
+.video-card-select .video-meta { flex: 1; min-width: 0; }
+.video-delete-button {
+  flex: 0 0 30px;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: #778da4;
+  background: transparent;
+}
+.video-delete-button:hover:not(:disabled) {
+  color: #ff9da6;
+  border-color: rgba(242,126,136,.28);
+  background: rgba(242,126,136,.09);
+}
+
+/* Destructive confirmation */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(1,7,15,.76);
+  backdrop-filter: blur(5px);
+}
+.confirm-dialog {
+  width: min(100%, 430px);
+  padding: 22px;
+  border: 1px solid #35465b;
+  border-radius: 12px;
+  background: #0e1b2c;
+  box-shadow: 0 24px 80px rgba(0,0,0,.48);
+}
+.confirm-icon {
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  margin-bottom: 15px;
+  border: 1px solid rgba(242,126,136,.30);
+  border-radius: 9px;
+  background: rgba(242,126,136,.09);
+  color: #ff929d;
+}
+.confirm-dialog h2 { margin: 5px 0 9px; color: #f0f5fb; font: 600 20px var(--heading); }
+.confirm-dialog p { margin: 0; color: #9aacc0; font-size: 11px; line-height: 1.7; }
+.confirm-dialog p strong { color: #e2edf7; }
+.confirm-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 22px; }
+.button.danger {
+  color: #fff1f2;
+  border-color: rgba(242,126,136,.48);
+  background: #8d3544;
+}
+.button.danger:hover:not(:disabled) { background: #a54253; }
+
+@media (max-width: 900px) {
+  .review-tabs { margin-bottom: 12px; }
+  .zone-workspace { grid-template-columns: 1fr; }
+}
+@media (max-width: 640px) {
+  .review-tabs { gap: 3px; }
+  .review-tabs button { padding: 0 10px; font-size: 9px; }
+  .zone-workspace { gap: 10px; }
+  .confirm-dialog { padding: 18px; }
+}
