@@ -501,11 +501,39 @@ export default function App() {
 
   const analyzeVideo = async () => {
     if (!selectedVideo || processing) return;
+    const hasPendingPolygon = zonePoints.length >= 3;
+    if (zonePoints.length > 0 && zonePoints.length < 3) {
+      setError("Complete the restricted-zone polygon with at least three points, or cancel drawing, before starting analysis.");
+      setReviewTab("overview");
+      return;
+    }
     setVideoSummary(null);
+    setEvents([]);
+    setZones([]);
+    alertCountRef.current = 0;
     setProcessing(true);
     setError("");
     setNotice("");
     try {
+      if (hasPendingPolygon) {
+        const savedPolygon = await api<VideoRestrictedZone>(
+          `/api/v1/videos/${selectedVideo.id}/zones`,
+          {
+            method: "POST",
+            body: JSON.stringify({
+              name: zoneName.trim() || "Restricted area",
+              polygon: zonePoints,
+              monitored_class_ids: [0, 1, 2, 3, 5, 7],
+              severity: zoneSeverity,
+              enabled: true,
+            }),
+          },
+        );
+        setVideoZones((current) => [...current, savedPolygon]);
+        setZonePoints([]);
+        setDrawMode(false);
+      }
+
       const sessionPayload: {
         sample_interval_seconds: number;
         simulated_telemetry?: {
@@ -563,9 +591,11 @@ export default function App() {
       setSessions(refreshedSessions);
       setSelectedSessionId(created.id);
       setNotice(
-        simulateTelemetry
-          ? "Analysis started with simulated drone telemetry synchronized to the video timeline."
-          : "Video analysis started at 1 frame per second.",
+        hasPendingPolygon
+          ? "Polygon saved automatically. Analysis started with live restricted-zone monitoring."
+          : simulateTelemetry
+            ? "Analysis started with simulated drone telemetry synchronized to the video timeline."
+            : "Video analysis started at 1 frame per second.",
       );
     } catch (err) {
       setError((err as Error).message);
