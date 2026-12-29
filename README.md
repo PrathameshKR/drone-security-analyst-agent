@@ -80,7 +80,7 @@ Requires Python 3.10+.
 ```bash
 python -m venv .venv
 # Windows
-.venv\\Scripts\\activate
+.venv\Scripts\activate
 # Linux/macOS
 source .venv/bin/activate
 
