@@ -12,6 +12,7 @@ from app.services.audit import record_audit
 from app.db.models import FrameRecord, SurveillanceSession, TelemetrySample, VideoAsset
 from app.db.session import get_db
 from app.schemas.frame_search import FrameSearchPage
+from app.schemas.telemetry import TelemetrySampleRead
 from app.services.video.frame_index import search_frame_evidence
 from app.schemas.surveillance_session import (
     FrameRead,
@@ -19,7 +20,6 @@ from app.schemas.surveillance_session import (
     SessionRead,
     TrackHistoryRead,
     TrackSummaryRead,
-    TelemetrySampleRead,
 )
 from app.services.tracking.history import aggregate_track_histories
 from app.services.video.session_processor import process_surveillance_session
