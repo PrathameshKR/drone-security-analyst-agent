@@ -1,4 +1,5 @@
 import logging
+import re
 import time
 from dataclasses import asdict, dataclass
 from typing import Any
@@ -41,6 +42,23 @@ class AgentResult:
     tool_calls: list[AgentToolCall]
     total_tool_calls: int
     correlation_id: str | None
+
+
+def _safe_exception_detail(exc: Exception, limit: int = 1800) -> str:
+    """Keep useful provider diagnostics while redacting credential-shaped values."""
+    detail = str(exc).strip() or repr(exc)
+    detail = re.sub(r"AIza[0-9A-Za-z_-]{20,}", "[REDACTED_API_KEY]", detail)
+    detail = re.sub(
+        r"(?i)(authorization\s*[:=]\s*(?:bearer|basic)\s+)[^\s,;]+",
+        r"\1[REDACTED]",
+        detail,
+    )
+    detail = re.sub(
+        r"(?i)(api[_-]?key\s*[=:]\s*)[^\s,;]+",
+        r"\1[REDACTED]",
+        detail,
+    )
+    return detail[:limit]
 
 
 def _gemini_tool(types_module: Any) -> Any:
@@ -176,8 +194,10 @@ def run_investigation(
         max_tool_calls=budget.max_calls,
     )
 
+    failure_stage = "gemini_generate_content"
     try:
         for _ in range(budget.max_calls + 2):
+            failure_stage = "gemini_generate_content"
             response = client.models.generate_content(
                 model=settings.gemini_model,
                 contents=history,
@@ -207,6 +227,7 @@ def run_investigation(
             function_response_parts = []
             for call in function_calls:
                 name = str(getattr(call, "name", "") or "")
+                failure_stage = f"execute_tool:{name or 'unknown'}"
                 arguments = _function_call_arguments(call)
                 result = registry.execute(
                     db,
@@ -230,6 +251,7 @@ def run_investigation(
                         error=result.get("error"),
                     )
                 )
+                failure_stage = f"build_function_response:{name or 'unknown'}"
                 function_response_parts.append(
                     types.Part.from_function_response(
                         name=name,
@@ -237,6 +259,7 @@ def run_investigation(
                     )
                 )
 
+            failure_stage = "append_function_responses"
             history.append(
                 types.Content(role="tool", parts=function_response_parts)
             )
@@ -281,18 +304,25 @@ def run_investigation(
     except Exception as exc:
         db.rollback()
         duration_ms = round((time.perf_counter() - started) * 1000, 2)
+        error_detail = _safe_exception_detail(exc)
+        failure_message = (
+            f"Gemini investigation failed during {failure_stage}: "
+            f"{type(exc).__name__}: {error_detail}"
+        )[:500]
         record_audit(
             db,
             component="agent",
             action="agent.query.failed",
             status="failed",
             level="ERROR",
-            message="Gemini surveillance investigation failed",
+            message=failure_message,
             session_id=session_id,
             duration_ms=duration_ms,
             context={
                 "model": settings.gemini_model,
+                "failure_stage": failure_stage,
                 "error_type": type(exc).__name__,
+                "error_detail": error_detail,
                 "tool_calls_count": len(tool_calls),
             },
         )
@@ -303,7 +333,9 @@ def run_investigation(
             level=logging.ERROR,
             model=settings.gemini_model,
             session_id=session_id,
+            failure_stage=failure_stage,
             error_type=type(exc).__name__,
+            error_detail=error_detail,
             duration_ms=duration_ms,
         )
         raise
