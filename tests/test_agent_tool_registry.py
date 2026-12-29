@@ -44,3 +44,42 @@ def test_registry_validates_arguments_and_enforces_call_budget():
     assert invalid["error"] == "invalid_arguments"
     assert exhausted["error"] == "tool_call_budget_exhausted"
     assert budget.calls_used == 2
+
+
+def test_tool_schema_is_normalized_for_function_calling():
+    declarations = AgentToolRegistry().list_declarations()
+    by_name = {tool["name"]: tool for tool in declarations}
+    schema = by_name["search_events"]["parameters"]
+
+    assert schema["type"] == "object"
+    assert schema["properties"]["session_id"]["type"] == "string"
+    assert "anyOf" not in str(schema)
+    assert "format" not in str(schema)
+
+
+def test_selected_session_scope_cannot_be_overridden_by_model_arguments():
+    class MissingSessionDB:
+        def get(self, model, session_id):
+            return None
+
+    registry = AgentToolRegistry()
+    budget = ToolCallBudget(max_calls=2)
+    result = registry.execute(
+        MissingSessionDB(),
+        "get_frame_evidence",
+        {"session_id": "another-session", "frame_index": 0},
+        budget=budget,
+        session_scope="selected-session",
+    )
+
+    assert result["error"] == "not_found_or_invalid_state"
+    assert "selected-session" in result["message"]
+
+    blocked = registry.execute(
+        MissingSessionDB(),
+        "search_sessions",
+        {},
+        budget=budget,
+        session_scope="selected-session",
+    )
+    assert blocked["error"] == "session_scope_enforced"
