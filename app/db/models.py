@@ -5,6 +5,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -71,6 +72,7 @@ class FrameRecord(Base):
     __tablename__ = "frame_records"
     __table_args__ = (
         UniqueConstraint("session_id", "frame_index", name="uq_session_frame_index"),
+        Index("ix_frame_session_timestamp", "session_id", "video_timestamp_seconds"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -115,6 +117,14 @@ class SecurityEvent(Base):
             "event_type",
             name="uq_zone_track_entry_event",
         ),
+        Index("ix_security_events_session_time", "session_id", "entry_timestamp_seconds"),
+        Index("ix_security_events_zone_time", "zone_id", "entry_timestamp_seconds"),
+        Index(
+            "ix_security_events_session_type_time",
+            "session_id",
+            "event_type",
+            "entry_timestamp_seconds",
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -137,6 +147,35 @@ class SecurityEvent(Base):
     consensus_label: Mapped[str | None] = mapped_column(String(80), nullable=True)
     confidence: Mapped[float] = mapped_column(Float, nullable=False)
     bbox_json: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
+
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_logs"
+    __table_args__ = (
+        Index("ix_audit_session_created", "session_id", "created_at"),
+        Index("ix_audit_component_created", "component", "created_at"),
+        Index("ix_audit_action_created", "action", "created_at"),
+        Index("ix_audit_level_created", "level", "created_at"),
+        Index("ix_audit_correlation_id", "correlation_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    correlation_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    session_id: Mapped[str | None] = mapped_column(
+        ForeignKey("surveillance_sessions.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    component: Mapped[str] = mapped_column(String(48), nullable=False)
+    action: Mapped[str] = mapped_column(String(96), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False)
+    level: Mapped[str] = mapped_column(String(16), default="INFO", nullable=False)
+    message: Mapped[str] = mapped_column(String(500), nullable=False)
+    context_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+    duration_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, nullable=False
     )
