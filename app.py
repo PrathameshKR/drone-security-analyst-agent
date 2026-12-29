@@ -1,17 +1,24 @@
 """Streamlit entry point for the Drone Security Analyst Agent."""
 from __future__ import annotations
-import os, threading, time
+import os, threading, time, tempfile
 from typing import Any
+import cv2
 import requests
 import streamlit as st
+from PIL import Image
+from streamlit_drawable_canvas import st_canvas
 
 st.set_page_config(page_title="Drone Security Analyst", page_icon="🚁", layout="wide")
 
 # Streamlit secrets must be exported before importing the FastAPI settings module.
 for key in ("DATABASE_URL", "GEMINI_API_KEY", "GEMINI_MODEL", "MODEL_PATH",
             "MODEL_DOWNLOAD_URL", "MODEL_SHA256", "MEDIA_ROOT", "MAX_VIDEO_FILE_MB"):
-    if key in st.secrets and st.secrets[key] is not None:
-        os.environ[key] = str(st.secrets[key])
+    try:
+        value = st.secrets.get(key)
+    except Exception:
+        value = None
+    if value is not None:
+        os.environ[key] = str(value)
 
 def _prepare_model() -> None:
     if os.environ.get("MODEL_PATH") or not os.environ.get("MODEL_DOWNLOAD_URL"):
@@ -71,6 +78,30 @@ def load_videos() -> list[dict]:
 def video_label(video: dict) -> str:
     return f"{video['original_filename']} · {video['duration_seconds']:.1f}s"
 
+def load_video_preview(video_id: str) -> tuple[Image.Image, int, int]:
+    response = requests.get(f"{API}/api/v1/videos/{video_id}/file", timeout=90)
+    response.raise_for_status()
+    with tempfile.NamedTemporaryFile(suffix=".mp4") as temp:
+        temp.write(response.content)
+        temp.flush()
+        capture = cv2.VideoCapture(temp.name)
+        ok, frame = capture.read()
+        capture.release()
+    if not ok:
+        raise RuntimeError("Could not decode a preview frame from this video.")
+    height, width = frame.shape[:2]
+    return Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)), width, height
+
+def normalize_canvas_polygon(obj: dict, canvas_width: int, canvas_height: int) -> list[dict]:
+    points = obj.get("points") or []
+    if len(points) < 3:
+        return []
+    offset = obj.get("pathOffset") or {"x": 0, "y": 0}
+    left, top = float(obj.get("left", 0)), float(obj.get("top", 0))
+    sx, sy = float(obj.get("scaleX", 1)), float(obj.get("scaleY", 1))
+    return [{"x": max(0.0, min(1.0, (left + (float(p["x"]) - float(offset["x"])) * sx) / canvas_width)),
+             "y": max(0.0, min(1.0, (top + (float(p["y"]) - float(offset["y"])) * sy) / canvas_height))} for p in points]
+
 st.title("🚁 Drone Security Analyst")
 st.caption("Natural-language surveillance investigation · 1 FPS replay · CPU-first inference")
 with st.sidebar:
@@ -87,7 +118,7 @@ with st.sidebar:
     if st.button("Refresh data", use_container_width=True):
         st.rerun()
 
-overview, library_tab, analyst_tab = st.tabs(["Overview & Upload", "Video Library", "AI Analyst"])
+overview, library_tab, analyst_tab = st.tabs(["Overview & Upload", "Video Library & Zones", "AI Analyst"])
 
 with overview:
     st.subheader("Upload surveillance video")
@@ -183,7 +214,7 @@ with overview:
             st.error(str(exc))
 
 with library_tab:
-    st.subheader("Video library")
+    st.subheader("Video library and restricted-zone editor")
     try:
         videos = load_videos()
         if not videos:
@@ -204,6 +235,91 @@ with library_tab:
                         st.rerun()
     except Exception as exc:
         st.error(str(exc))
+
+    st.divider()
+    st.subheader("Restricted-zone configuration")
+    st.caption("Draw a polygon on the first frame. Saved zones are attached to the source video and copied into every new analysis session.")
+    try:
+        videos = load_videos()
+        if videos:
+            zone_video_ids = [v["id"] for v in videos]
+            zone_video_id = st.selectbox("Video for zone editing", zone_video_ids,
+                format_func=lambda value: video_label(next(v for v in videos if v["id"] == value)), key="zone_video_id")
+            preview, source_width, source_height = load_video_preview(zone_video_id)
+            display_width = min(900, source_width)
+            display_height = max(1, round(source_height * display_width / source_width))
+            preview = preview.resize((display_width, display_height))
+            st.write("Draw a closed polygon by clicking at least three points. Double-click to finish.")
+            canvas = st_canvas(fill_color="rgba(255, 70, 70, 0.18)", stroke_width=3,
+                stroke_color="#ff3b30", background_image=preview, update_streamlit=True,
+                height=display_height, width=display_width, drawing_mode="polygon",
+                key=f"zone_canvas_{zone_video_id}")
+            zone_name = st.text_input("Zone name", value="Restricted area", key="zone_name")
+            severity = st.selectbox("Alert severity", ["high", "medium", "low"], key="zone_severity")
+            class_choices = {"Person": 0, "Bicycle": 1, "Car": 2, "Motorcycle": 3, "Bus": 5, "Truck": 7}
+            selected_classes = st.multiselect("Objects monitored inside this zone", list(class_choices),
+                default=["Person", "Car", "Motorcycle", "Bus", "Truck"])
+            objects = (canvas.json_data or {}).get("objects", []) if canvas.json_data else []
+            polygon_objects = [obj for obj in objects if obj.get("type") == "polygon"]
+            if st.button("Save restricted zone", type="primary", disabled=not polygon_objects or not selected_classes):
+                polygon = normalize_canvas_polygon(polygon_objects[-1], display_width, display_height)
+                if len(polygon) < 3:
+                    st.error("Draw a polygon with at least three points.")
+                else:
+                    saved = api("POST", f"/api/v1/videos/{zone_video_id}/zones", json={
+                        "name": zone_name.strip() or "Restricted area", "polygon": polygon,
+                        "monitored_class_ids": [class_choices[name] for name in selected_classes],
+                        "severity": severity, "enabled": True})
+                    st.success("Saved zone: " + saved["name"])
+                    st.rerun()
+            saved_zones = api("GET", f"/api/v1/videos/{zone_video_id}/zones")
+            st.markdown("#### Saved zones")
+            if not saved_zones:
+                st.info("No restricted zones saved for this video.")
+            for zone in saved_zones:
+                zc1, zc2 = st.columns([5, 1])
+                zc1.write(f"**{zone['name']}** · {zone['severity']} · {len(zone['polygon'])} vertices")
+                if zc2.button("Delete", key=f"delete_zone_{zone['id']}"):
+                    api("DELETE", f"/api/v1/videos/{zone_video_id}/zones/{zone['id']}")
+                    st.rerun()
+    except Exception as exc:
+        st.error(f"Zone editor: {exc}")
+
+    st.divider()
+    st.subheader("Session alerts and zone evaluation")
+    active_id = st.session_state.get("active_session_id")
+    if active_id:
+        try:
+            session = api("GET", f"/api/v1/sessions/{active_id}")
+            session_zones = api("GET", f"/api/v1/sessions/{active_id}/zones")
+            if session["status"] == "completed":
+                if session_zones:
+                    st.caption("Evaluate saved zones against completed tracking data to create intrusion events.")
+                    for zone in session_zones:
+                        a, b = st.columns([4, 1])
+                        a.write(f"**{zone['name']}** · {zone['severity']}")
+                        if b.button("Evaluate", key=f"evaluate_{active_id}_{zone['id']}"):
+                            result = api("POST", f"/api/v1/sessions/{active_id}/zones/{zone['id']}/evaluate")
+                            st.success(f"Checked {result['evaluated_frames']} frames; {result['new_events_count']} new alerts.")
+                            st.rerun()
+                events = api("GET", f"/api/v1/sessions/{active_id}/events")
+                st.markdown("#### Alert review")
+                if events:
+                    for event in events:
+                        with st.container(border=True):
+                            st.write(f"**{event['observed_label']} entered {event['zone_name']}**")
+                            st.caption(f"{event['severity'].upper()} · {event['entry_timestamp_seconds']:.1f}s · Track {event['track_id']} · Confidence {event['confidence']:.2f}")
+                            context = event.get("telemetry_context")
+                            if context:
+                                st.caption(f"Location: {context.get('location_label') or 'Unlabelled'} · {context.get('latitude', 0):.5f}, {context.get('longitude', 0):.5f} · altitude {context.get('altitude_m', 0):.1f} m")
+                else:
+                    st.info("No intrusion alerts recorded for this session yet.")
+            else:
+                st.info(f"Session status is {session['status']}. Alerts can be evaluated after processing completes.")
+        except Exception as exc:
+            st.error(str(exc))
+    else:
+        st.info("Open or create an analysis session to review its alerts.")
 
 with analyst_tab:
     st.subheader("Ask the AI surveillance analyst")
@@ -229,4 +345,4 @@ with analyst_tab:
         st.error(str(exc))
 
 st.divider()
-st.caption("Neon persists database records. Streamlit Cloud local media storage is ephemeral; uploaded videos and thumbnails can disappear after restarts. Persistent object storage is required for durable media.")
+st.caption("SQLite and local media are stored in the app container. Streamlit Community Cloud storage is ephemeral; records and uploaded videos may disappear after restarts or redeploys.")
