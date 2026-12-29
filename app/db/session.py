@@ -1,0 +1,48 @@
+from collections.abc import Generator
+from pathlib import Path
+
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.core.config import settings
+from app.db.base import Base
+
+
+def _database_url() -> str:
+    url = settings.database_url or "sqlite:///./data/agent.db"
+    if url.startswith("postgres://"):
+        return url.replace("postgres://", "postgresql+psycopg://", 1)
+    if url.startswith("postgresql://"):
+        return url.replace("postgresql://", "postgresql+psycopg://", 1)
+    return url
+
+
+if not settings.database_url:
+    Path("./data").mkdir(parents=True, exist_ok=True)
+
+_engine_kwargs: dict[str, object] = {"pool_pre_ping": True}
+if _database_url().startswith("sqlite:"):
+    _engine_kwargs["connect_args"] = {"check_same_thread": False}
+
+engine = create_engine(_database_url(), **_engine_kwargs)
+SessionLocal = sessionmaker(
+    bind=engine,
+    autoflush=False,
+    autocommit=False,
+    expire_on_commit=False,
+)
+
+
+def init_db() -> None:
+    # Import models so their tables are registered with SQLAlchemy metadata.
+    from app.db import models  # noqa: F401
+
+    Base.metadata.create_all(bind=engine)
+
+
+def get_db() -> Generator[Session, None, None]:
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()

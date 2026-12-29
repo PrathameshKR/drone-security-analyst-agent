@@ -10,6 +10,7 @@ def system_info() -> dict[str, object]:
     return {
         "runtime": "cpu",
         "replay_sample_interval_seconds": settings.frame_sample_interval_seconds,
+        "media_root": settings.media_root,
         "detector": {
             "backend": "opencv_dnn",
             "model_configured": bool(settings.model_path),
@@ -20,7 +21,8 @@ def system_info() -> dict[str, object]:
             "implementation_status": "planned",
         },
         "database": {
-            "configured": bool(settings.database_url),
-            "implementation_status": "planned",
+            "backend": "postgresql" if settings.database_url else "sqlite",
+            "configured": True,
+            "implementation_status": "video library and sessions enabled",
         },
     }

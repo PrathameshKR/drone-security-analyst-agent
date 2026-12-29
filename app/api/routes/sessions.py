@@ -1,0 +1,150 @@
+import json
+from pathlib import Path
+from uuid import uuid4
+
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
+from fastapi.responses import FileResponse
+from sqlalchemy import asc, select
+from sqlalchemy.orm import Session
+
+from app.core.config import settings
+from app.db.models import FrameRecord, SurveillanceSession, VideoAsset
+from app.db.session import get_db
+from app.schemas.surveillance_session import (
+    FrameRead,
+    SessionCreate,
+    SessionRead,
+)
+from app.services.video.session_processor import process_surveillance_session
+from app.services.video.storage import resolve_media_path
+
+router = APIRouter()
+
+
+@router.post(
+    "/videos/{video_id}/sessions",
+    response_model=SessionRead,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_session(
+    video_id: str,
+    payload: SessionCreate | None = None,
+    db: Session = Depends(get_db),
+) -> SurveillanceSession:
+    video = db.get(VideoAsset, video_id)
+    if video is None:
+        raise HTTPException(status_code=404, detail="Video not found")
+
+    requested_interval = payload.sample_interval_seconds if payload else None
+    interval = requested_interval or settings.frame_sample_interval_seconds
+    if interval < 1:
+        raise HTTPException(status_code=422, detail="Sample interval must be >= 1")
+
+    session = SurveillanceSession(
+        id=str(uuid4()),
+        video_id=video.id,
+        status="created",
+        sample_interval_seconds=interval,
+        sampled_frames_count=0,
+        detections_count=0,
+        detector_enabled=False,
+    )
+    db.add(session)
+    db.commit()
+    db.refresh(session)
+    return session
+
+
+@router.get("/sessions/{session_id}", response_model=SessionRead)
+def get_session(
+    session_id: str,
+    db: Session = Depends(get_db),
+) -> SurveillanceSession:
+    session = db.get(SurveillanceSession, session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+    return session
+
+
+@router.post("/sessions/{session_id}/process", response_model=SessionRead)
+def start_session_processing(
+    session_id: str,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+) -> SurveillanceSession:
+    session = db.get(SurveillanceSession, session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+    if session.status != "created":
+        raise HTTPException(
+            status_code=409,
+            detail=f"Session cannot start from status '{session.status}'",
+        )
+
+    session.status = "queued"
+    db.commit()
+    db.refresh(session)
+    background_tasks.add_task(process_surveillance_session, session_id)
+    return session
+
+
+@router.get("/sessions/{session_id}/frames", response_model=list[FrameRead])
+def list_session_frames(
+    session_id: str,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+) -> list[FrameRead]:
+    session = db.get(SurveillanceSession, session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+
+    statement = (
+        select(FrameRecord)
+        .where(FrameRecord.session_id == session_id)
+        .order_by(asc(FrameRecord.video_timestamp_seconds))
+        .offset(offset)
+        .limit(limit)
+    )
+    records = db.scalars(statement).all()
+    result: list[FrameRead] = []
+    for record in records:
+        try:
+            detections = json.loads(record.detections_json)
+        except json.JSONDecodeError:
+            detections = []
+        result.append(
+            FrameRead(
+                id=record.id,
+                frame_index=record.frame_index,
+                video_timestamp_seconds=record.video_timestamp_seconds,
+                detections=detections,
+                thumbnail_url=(
+                    f"/api/v1/sessions/{session_id}/frames/"
+                    f"{record.frame_index}/thumbnail"
+                    if record.thumbnail_relative_path
+                    else None
+                ),
+            )
+        )
+    return result
+
+
+@router.get("/sessions/{session_id}/frames/{frame_index}/thumbnail")
+def get_frame_thumbnail(
+    session_id: str,
+    frame_index: int,
+    db: Session = Depends(get_db),
+) -> FileResponse:
+    statement = select(FrameRecord).where(
+        FrameRecord.session_id == session_id,
+        FrameRecord.frame_index == frame_index,
+    )
+    record = db.scalar(statement)
+    if record is None or not record.thumbnail_relative_path:
+        raise HTTPException(status_code=404, detail="Frame thumbnail not found")
+
+    path = resolve_media_path(record.thumbnail_relative_path)
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Frame thumbnail file is missing")
+    return FileResponse(path, media_type="image/jpeg")

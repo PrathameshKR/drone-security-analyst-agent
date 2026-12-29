@@ -15,6 +15,7 @@ class Settings(BaseSettings):
 
     frame_sample_interval_seconds: int = 1
     max_video_file_mb: int = 1000
+    media_root: str = "./data/media"
 
     gemini_api_key: str | None = None
     gemini_model: str = "gemini-2.5-flash"
