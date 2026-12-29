@@ -74,6 +74,21 @@ type TrackSummary = {
 type TrackHistory = TrackSummary & {
   observations: Array<Detection & { frame_index: number; video_timestamp_seconds: number }>;
 };
+type FrameSearchItem = {
+  session_id: string;
+  frame_record_id: number;
+  frame_index: number;
+  video_timestamp_seconds: number;
+  thumbnail_url: string | null;
+  matched_object_count: number;
+  objects: Array<{
+    track_id: number | null; class_id: number; label: string; confidence: number;
+    bbox: { x1: number; y1: number; x2: number; y2: number };
+    consensus_label: string | null; class_consensus: number | null;
+    class_consensus_status: string | null;
+  }>;
+};
+type FrameSearchPage = { total: number; limit: number; offset: number; items: FrameSearchItem[] };
 type SecurityEvent = {
   id: number; session_id: string; zone_id: string; zone_name: string; track_id: number;
   event_type: string; severity: string; entry_frame_index: number;
@@ -105,6 +120,20 @@ function fmtTime(seconds: number) {
   const whole = Math.max(0, Math.floor(seconds));
   return `${String(Math.floor(whole / 60)).padStart(2, "0")}:${String(whole % 60).padStart(2, "0")}`;
 }
+function parseVideoTimestamp(value: string): number | null {
+  const parts = value.trim().split(":").map((part) => Number(part));
+  if ((parts.length !== 2 && parts.length !== 3) || parts.some((part) => !Number.isFinite(part) || part < 0)) {
+    return null;
+  }
+  if (parts.length === 2) {
+    const [minutes, seconds] = parts;
+    if (seconds >= 60) return null;
+    return minutes * 60 + seconds;
+  }
+  const [hours, minutes, seconds] = parts;
+  if (minutes >= 60 || seconds >= 60) return null;
+  return hours * 3600 + minutes * 60 + seconds;
+}
 function fmtBytes(bytes: number) {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
@@ -126,6 +155,10 @@ export default function App() {
   const [zones, setZones] = useState<RestrictedZone[]>([]);
   const [selectedZoneId, setSelectedZoneId] = useState("");
   const [selectedTrack, setSelectedTrack] = useState<TrackHistory | null>(null);
+  const [frameSearchTime, setFrameSearchTime] = useState("");
+  const [frameSearchObject, setFrameSearchObject] = useState("");
+  const [frameSearchResults, setFrameSearchResults] = useState<FrameSearchPage | null>(null);
+  const [frameSearchLoading, setFrameSearchLoading] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [zonePoints, setZonePoints] = useState<Point[]>([]);
   const [zoneName, setZoneName] = useState("Restricted area");
@@ -426,6 +459,37 @@ export default function App() {
     } catch (err) { setError((err as Error).message); }
   };
 
+  const searchIndexedFrames = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!selectedSessionId) {
+      setError("Select a replay session before searching indexed frames.");
+      return;
+    }
+    const params = new URLSearchParams({ limit: "50", offset: "0" });
+    if (frameSearchTime.trim()) {
+      const timestamp = parseVideoTimestamp(frameSearchTime);
+      if (timestamp === null) {
+        setError("Enter a video time as MM:SS or HH:MM:SS.");
+        return;
+      }
+      params.set("timestamp_seconds", String(timestamp));
+      params.set("tolerance_seconds", "0.5");
+    }
+    if (frameSearchObject.trim()) params.set("object_label", frameSearchObject.trim());
+    setFrameSearchLoading(true);
+    setError("");
+    try {
+      const result = await api<FrameSearchPage>(
+        `/api/v1/sessions/${selectedSessionId}/frames/search?${params.toString()}`,
+      );
+      setFrameSearchResults(result);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setFrameSearchLoading(false);
+    }
+  };
+
   const openTrack = async (trackId: number) => {
     if (!session) return;
     try {
@@ -650,6 +714,53 @@ export default function App() {
                     );
                   }) : <div className="timeline-empty">Process a replay to populate frame timestamps.</div>}
                 </div>
+              </section>
+
+              <section className="panel frame-search-panel">
+                <div className="panel-heading">
+                  <div><span className="eyebrow">INDEXED FRAME RETRIEVAL</span><h2><Search size={16} /> Search by time or object</h2></div>
+                  <span className="count-pill">{frameSearchResults?.total ?? 0} matches</span>
+                </div>
+                <form className="frame-search-form" onSubmit={searchIndexedFrames}>
+                  <label>
+                    <span>Source video time</span>
+                    <input
+                      value={frameSearchTime}
+                      onChange={(e) => setFrameSearchTime(e.target.value)}
+                      placeholder="00:15 or 00:01:20"
+                    />
+                  </label>
+                  <label>
+                    <span>Object label</span>
+                    <input
+                      value={frameSearchObject}
+                      onChange={(e) => setFrameSearchObject(e.target.value)}
+                      placeholder="car, person, motorcycle…"
+                    />
+                  </label>
+                  <button className="button primary" type="submit" disabled={frameSearchLoading || !selectedSessionId}>
+                    {frameSearchLoading ? <Loader2 size={15} className="spin" /> : <Search size={15} />}
+                    Search frames
+                  </button>
+                  <span className="frame-search-help">Search time as MM:SS / HH:MM:SS. Time uses video-relative seconds; point searches include a ±0.5s tolerance.</span>
+                </form>
+                {frameSearchResults && (
+                  <div className="frame-search-results">
+                    {frameSearchResults.items.length ? frameSearchResults.items.map((item) => (
+                      <button key={item.frame_record_id} className="frame-search-result" onClick={() => seekTo(item.video_timestamp_seconds)}>
+                        <span className="frame-search-thumbnail">{item.thumbnail_url ? <img src={apiUrl(item.thumbnail_url)} alt="" /> : <Film size={17} />}</span>
+                        <span className="frame-search-result-main">
+                          <strong>Frame {item.frame_index} · {fmtTime(item.video_timestamp_seconds)}</strong>
+                          <span>{item.matched_object_count
+                            ? item.objects.map((object) => `${object.label}${object.track_id === null ? "" : ` #${object.track_id}`}`).join(", ")
+                            : "No detected objects in this sampled frame"}</span>
+                        </span>
+                        <ArrowUpRight size={15} />
+                      </button>
+                    )) : <div className="frame-search-empty">No indexed frames matched these filters.</div>}
+                    <div className="frame-search-footer">Showing {frameSearchResults.items.length} of {frameSearchResults.total} matching sampled frames.</div>
+                  </div>
+                )}
               </section>
 
               <div className="analysis-grid">
