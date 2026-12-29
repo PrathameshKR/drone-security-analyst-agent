@@ -1198,3 +1198,10 @@ input:focus, select:focus, textarea:focus { border-color: #0f766e; box-shadow: 0
   font-family: "DM Sans", sans-serif;
   font-size: 11px;
 }
+
+
+.frame-search-location {
+  color: #0f766e !important;
+  font: 8px var(--mono);
+  letter-spacing: .06em;
+}
