@@ -5,9 +5,11 @@ from dataclasses import asdict
 from datetime import datetime, timezone
 
 import cv2
+from sqlalchemy import asc, select
 
+from app.core.config import settings
 from app.core.observability import bind_correlation_id, log_event, reset_correlation_id
-from app.db.models import FrameRecord, SurveillanceSession, VideoAsset
+from app.db.models import FrameRecord, SurveillanceSession, VideoAnalysisSummary, VideoAsset
 from app.db.session import SessionLocal
 from app.services.audit import record_audit
 from app.services.detection.opencv_yolo import build_detector
@@ -15,6 +17,7 @@ from app.services.tracking.iou_tracker import IoUTracker
 from app.services.video.replay import iter_sampled_frames
 from app.services.video.frame_index import index_frame_record
 from app.services.video.storage import media_root, resolve_media_path
+from app.services.video.summary import MAX_SUMMARY_FRAMES, generate_video_summary
 
 
 def _utc_now() -> datetime:
@@ -58,6 +61,125 @@ def _mark_failed(
         error_message=message[:1000],
         duration_ms=duration_ms,
     )
+
+
+def _representative_summary_frame_paths(db, session_id: str):
+    """Choose up to four evenly spaced, chronological thumbnails for Gemini."""
+    records = list(
+        db.scalars(
+            select(FrameRecord)
+            .where(FrameRecord.session_id == session_id)
+            .order_by(asc(FrameRecord.video_timestamp_seconds))
+        ).all()
+    )
+    available = []
+    for record in records:
+        if not record.thumbnail_relative_path:
+            continue
+        path = resolve_media_path(record.thumbnail_relative_path)
+        if path.is_file():
+            available.append(path)
+
+    if len(available) <= MAX_SUMMARY_FRAMES:
+        return available
+
+    last_index = len(available) - 1
+    selected_indexes = sorted({
+        round(index * last_index / (MAX_SUMMARY_FRAMES - 1))
+        for index in range(MAX_SUMMARY_FRAMES)
+    })
+    return [available[index] for index in selected_indexes]
+
+
+def _generate_session_summary(db, session_id: str) -> None:
+    """Generate and persist a one-line visual summary without failing video analysis."""
+    summary_record = db.get(VideoAnalysisSummary, session_id)
+    if summary_record is None:
+        summary_record = VideoAnalysisSummary(
+            session_id=session_id,
+            status="generating",
+            model=settings.gemini_model,
+            source_frames_count=0,
+        )
+        db.add(summary_record)
+    else:
+        summary_record.status = "generating"
+        summary_record.summary = None
+        summary_record.error_message = None
+        summary_record.model = settings.gemini_model
+        summary_record.generated_at = None
+
+    db.commit()
+    frame_paths = _representative_summary_frame_paths(db, session_id)
+
+    try:
+        generated = generate_video_summary(frame_paths)
+        summary_record = db.get(VideoAnalysisSummary, session_id)
+        if summary_record is None:
+            raise RuntimeError("Video summary record disappeared during generation.")
+        summary_record.summary = generated.summary
+        summary_record.status = "ready"
+        summary_record.model = generated.model
+        summary_record.source_frames_count = generated.source_frames_count
+        summary_record.error_message = None
+        summary_record.generated_at = _utc_now()
+        record_audit(
+            db,
+            component="agent",
+            action="video.summary.generated",
+            status="success",
+            message="One-line Gemini video summary generated",
+            session_id=session_id,
+            context={
+                "model": generated.model,
+                "source_frames_count": generated.source_frames_count,
+            },
+        )
+        db.commit()
+        log_event(
+            "video.summary.generated",
+            "One-line Gemini video summary generated",
+            session_id=session_id,
+            model=generated.model,
+            source_frames_count=generated.source_frames_count,
+        )
+    except Exception as exc:
+        db.rollback()
+        summary_record = db.get(VideoAnalysisSummary, session_id)
+        if summary_record is None:
+            summary_record = VideoAnalysisSummary(session_id=session_id)
+            db.add(summary_record)
+        summary_record.summary = None
+        summary_record.status = "unavailable"
+        summary_record.model = settings.gemini_model
+        summary_record.source_frames_count = len(frame_paths)
+        summary_record.error_message = (
+            "Gemini could not generate the automatic video summary. "
+            "Check GEMINI_API_KEY and the backend logs."
+        )
+        summary_record.generated_at = None
+        record_audit(
+            db,
+            component="agent",
+            action="video.summary.unavailable",
+            status="unavailable",
+            level="WARNING",
+            message="Automatic Gemini video summary was unavailable; replay analysis continues",
+            session_id=session_id,
+            context={
+                "error_type": type(exc).__name__,
+                "source_frames_count": len(frame_paths),
+            },
+        )
+        db.commit()
+        log_event(
+            "video.summary.unavailable",
+            "Automatic Gemini video summary was unavailable; replay analysis continues",
+            level=logging.WARNING,
+            session_id=session_id,
+            error_type=type(exc).__name__,
+            error=str(exc)[:500],
+        )
 
 
 def process_surveillance_session(
@@ -186,6 +308,10 @@ def process_surveillance_session(
                     sampled_frames_count=session.sampled_frames_count,
                     detections_count=session.detections_count,
                 )
+
+        # Generate the visual summary from representative sampled frames before
+        # marking the session complete. Summary failures never fail the replay itself.
+        _generate_session_summary(db, session_id)
 
         session.status = "completed"
         session.completed_at = _utc_now()
