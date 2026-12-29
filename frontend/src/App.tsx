@@ -558,6 +558,7 @@ export default function App() {
                   <div className="panel-heading replay-heading">
                     <div><span className="eyebrow">VIDEO EVIDENCE</span><h2>Replay player</h2></div>
                     <div className="player-controls-top">
+                      {loadingReview && <span className="muted small"><Loader2 size={13} className="spin" /> Syncing</span>}
                       <select value={selectedSessionId} onChange={(e) => setSelectedSessionId(e.target.value)} disabled={!sessions.length}>
                         <option value="">Select replay session</option>
                         {sessions.map((item) => <option key={item.id} value={item.id}>{item.id.slice(0, 8)} · {item.status}</option>)}
