@@ -100,6 +100,10 @@ type RestrictedZone = {
   id: string; session_id: string; name: string; polygon: Point[];
   monitored_class_ids: number[]; severity: string; enabled: boolean;
 };
+type VideoRestrictedZone = {
+  id: string; video_id: string; name: string; polygon: Point[];
+  monitored_class_ids: number[]; severity: string; enabled: boolean; created_at: string;
+};
 type TelemetrySample = {
   id: number; session_id: string; video_timestamp_seconds: number;
   latitude: number; longitude: number; altitude_m: number;
@@ -169,6 +173,7 @@ export default function App() {
   const [tracks, setTracks] = useState<TrackSummary[]>([]);
   const [events, setEvents] = useState<SecurityEvent[]>([]);
   const [zones, setZones] = useState<RestrictedZone[]>([]);
+  const [videoZones, setVideoZones] = useState<VideoRestrictedZone[]>([]);
   const [telemetrySamples, setTelemetrySamples] = useState<TelemetrySample[]>([]);
   const [videoSummary, setVideoSummary] = useState<VideoAnalysisSummary | null>(null);
   const [simulateTelemetry, setSimulateTelemetry] = useState(false);
@@ -209,6 +214,7 @@ export default function App() {
   const videoRef = useRef<HTMLVideoElement>(null);
   const overlayRef = useRef<HTMLCanvasElement>(null);
   const uploadRef = useRef<HTMLInputElement>(null);
+  const alertCountRef = useRef(0);
 
   const selectedVideo = useMemo(
     () => videos.find((video) => video.id === selectedVideoId) || null,
@@ -246,6 +252,11 @@ export default function App() {
     if (!selectedVideoId && result.length) setSelectedVideoId(result[0].id);
   }, [selectedVideoId]);
 
+  const loadVideoZones = useCallback(async (videoId: string) => {
+    const result = await api<VideoRestrictedZone[]>(`/api/v1/videos/${videoId}/zones`);
+    setVideoZones(result);
+  }, []);
+
   const loadSessions = useCallback(async (videoId: string) => {
     const result = await api<SurveillanceSession[]>(`/api/v1/videos/${videoId}/sessions`);
     setSessions(result);
@@ -270,6 +281,7 @@ export default function App() {
       setFrames(frameResult);
       setTracks(trackResult);
       setEvents(eventResult);
+      alertCountRef.current = eventResult.length;
       setZones(zoneResult);
       setTelemetrySamples(telemetryResult);
       setVideoSummary(summaryResult);
@@ -299,14 +311,17 @@ export default function App() {
   useEffect(() => {
     if (!selectedVideoId) {
       setSessions([]);
+      setVideoZones([]);
       return;
     }
     loadSessions(selectedVideoId).catch((err: Error) => setError(err.message));
-  }, [selectedVideoId, loadSessions]);
+    loadVideoZones(selectedVideoId).catch((err: Error) => setError(err.message));
+  }, [selectedVideoId, loadSessions, loadVideoZones]);
 
   useEffect(() => {
     if (!selectedSessionId) {
       setSession(null); setFrames([]); setTracks([]); setEvents([]); setZones([]); setTelemetrySamples([]); setVideoSummary(null);
+      alertCountRef.current = 0;
       return;
     }
     loadSessionData(selectedSessionId).catch((err: Error) => setError(err.message));
@@ -346,7 +361,8 @@ export default function App() {
     if (!ctx) return;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-    for (const zone of zones) {
+    const visibleZones = session ? zones : videoZones;
+    for (const zone of visibleZones) {
       if (!zone.enabled || zone.polygon.length < 3) continue;
       ctx.beginPath();
       zone.polygon.forEach((point, index) => {
@@ -402,7 +418,7 @@ export default function App() {
     if (video && !video.paused && !video.ended) {
       // The video element drives the overlay through onTimeUpdate; no frame decoding occurs here.
     }
-  }, [selectedVideo, activeFrame, zones, zonePoints, currentTime]);
+  }, [selectedVideo, activeFrame, zones, videoZones, session?.id, zonePoints, currentTime]);
 
   const onUpload = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.currentTarget.files?.[0];
@@ -442,6 +458,7 @@ export default function App() {
         setTracks([]);
         setEvents([]);
         setZones([]);
+        setVideoZones([]);
         setTelemetrySamples([]);
         setSelectedTrack(null);
         setSelectedZoneId("");
