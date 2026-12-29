@@ -880,7 +880,13 @@ export default function App() {
           </div>
 
           {error && <div className="alert error"><AlertTriangle size={16} /> {error}<button onClick={() => setError("")}><X size={15} /></button></div>}
-          {notice && <div className="alert success"><Check size={16} /> {notice}<button onClick={() => setNotice("")}><X size={15} /></button></div>}
+          {notice && (
+            <div className={`alert ${notice.startsWith("SECURITY ALERT") ? "warning" : "success"}`}>
+              {notice.startsWith("SECURITY ALERT") ? <AlertTriangle size={16} /> : <Check size={16} />}
+              {notice}
+              <button onClick={() => setNotice("")}><X size={15} /></button>
+            </div>
+          )}
 
           {tab === "review" ? (
             <>
