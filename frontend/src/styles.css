@@ -913,3 +913,31 @@ input:focus, select:focus, textarea:focus { border-color: #0f766e; box-shadow: 0
   .evidence-rail { grid-template-columns: 1fr; }
   .evidence-events { grid-column: auto; }
 }
+
+
+/* Minimal top bar: brand at left, one centered page title */
+.topbar {
+  position: sticky;
+  isolation: isolate;
+}
+.topbar-title {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  margin: 0;
+  color: #1e293b;
+  font: 700 17px/1.2 "Manrope", sans-serif;
+  letter-spacing: -.035em;
+  white-space: nowrap;
+  pointer-events: none;
+}
+@media (max-width: 640px) {
+  .topbar-title {
+    left: auto;
+    right: 12px;
+    transform: translateY(-50%);
+    font-size: 12px;
+    letter-spacing: -.025em;
+  }
+}
