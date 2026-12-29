@@ -14,7 +14,8 @@ dist/
 build/
 *.egg-info/
 .cache/
-models/*.onnx
+*.onnx
+*.pt
 data/
 storage/
 *.db

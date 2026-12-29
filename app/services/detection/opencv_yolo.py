@@ -25,12 +25,116 @@ COCO_LABELS = [
 ]
 
 
-class OpenCVDNNYoloDetector:
-    """OpenCV DNN CPU adapter for a YOLOv8-style ONNX detection export.
+def postprocess_yolo_output(
+    output: np.ndarray,
+    original_shape: tuple[int, int],
+    scale: float,
+    pad_x: int,
+    pad_y: int,
+    confidence_threshold: float = 0.25,
+    nms_threshold: float = 0.45,
+) -> list[DetectionResult]:
+    """Decode standard YOLO11 detection output and apply class-aware NMS.
 
-    Expected decoded output is [cx, cy, w, h, class scores], in model-input
-    pixels, shaped [1, channels, candidates] or [1, candidates, channels].
-    YOLO export layouts differ; this adapter is not a universal parser.
+    Expected raw output: [1, 4 + classes, candidates] or
+    [1, candidates, 4 + classes], containing cx, cy, width, height and
+    class probabilities. Coordinates are relative to the letterboxed input.
+    """
+    predictions = np.asarray(output)
+    if predictions.ndim == 3 and predictions.shape[0] == 1:
+        predictions = predictions[0]
+    if predictions.ndim != 2:
+        raise RuntimeError(f"Unsupported YOLO output shape: {predictions.shape}")
+
+    # YOLO11 at 640 normally exports [84, 8400]; transpose to [8400, 84].
+    if predictions.shape[0] <= 256 and predictions.shape[1] > predictions.shape[0]:
+        predictions = predictions.T
+    if predictions.shape[1] <= 4:
+        raise RuntimeError(
+            "Expected YOLO raw output with 4 box values and class scores"
+        )
+
+    original_h, original_w = original_shape
+    boxes: list[list[int]] = []
+    scores: list[float] = []
+    class_ids: list[int] = []
+
+    for row in predictions:
+        class_scores = row[4:]
+        class_id = int(np.argmax(class_scores))
+        confidence = float(class_scores[class_id])
+        if not np.isfinite(confidence) or confidence < confidence_threshold:
+            continue
+
+        cx, cy, box_w, box_h = (float(value) for value in row[:4])
+        if not np.all(np.isfinite([cx, cy, box_w, box_h])) or box_w <= 0 or box_h <= 0:
+            continue
+
+        x1 = int(round((cx - box_w / 2 - pad_x) / scale))
+        y1 = int(round((cy - box_h / 2 - pad_y) / scale))
+        x2 = int(round((cx + box_w / 2 - pad_x) / scale))
+        y2 = int(round((cy + box_h / 2 - pad_y) / scale))
+
+        x1 = max(0, min(original_w - 1, x1))
+        y1 = max(0, min(original_h - 1, y1))
+        x2 = max(0, min(original_w, x2))
+        y2 = max(0, min(original_h, y2))
+        if x2 <= x1 or y2 <= y1:
+            continue
+
+        boxes.append([x1, y1, x2 - x1, y2 - y1])
+        scores.append(confidence)
+        class_ids.append(class_id)
+
+    # Run NMS separately per class. A person box must not suppress an
+    # overlapping car/vehicle candidate solely because their boxes overlap.
+    kept_indices: list[int] = []
+    for class_id in sorted(set(class_ids)):
+        class_indices = [
+            index for index, candidate_class in enumerate(class_ids)
+            if candidate_class == class_id
+        ]
+        class_boxes = [boxes[index] for index in class_indices]
+        class_scores = [scores[index] for index in class_indices]
+        selected = cv2.dnn.NMSBoxes(
+            class_boxes,
+            class_scores,
+            confidence_threshold,
+            nms_threshold,
+        )
+        for selected_index in np.asarray(selected).reshape(-1):
+            kept_indices.append(class_indices[int(selected_index)])
+
+    results: list[DetectionResult] = []
+    for index in kept_indices:
+        x, y, box_w, box_h = boxes[index]
+        class_id = class_ids[index]
+        label = (
+            COCO_LABELS[class_id]
+            if 0 <= class_id < len(COCO_LABELS)
+            else f"class_{class_id}"
+        )
+        results.append(
+            DetectionResult(
+                class_id=class_id,
+                label=label,
+                confidence=scores[index],
+                x1=float(x),
+                y1=float(y),
+                x2=float(x + box_w),
+                y2=float(y + box_h),
+            )
+        )
+
+    return sorted(results, key=lambda detection: detection.confidence, reverse=True)
+
+
+class OpenCVDNNYoloDetector:
+    """OpenCV DNN CPU adapter for a YOLO11n-style ONNX detection export.
+
+    Export a fixed 640x640 FP32 model with raw outputs (no embedded NMS).
+    Expected raw output for COCO is [1, 84, 8400]. Other class counts are
+    supported when the same tensor convention is used.
     """
 
     def __init__(
@@ -73,7 +177,6 @@ class OpenCVDNNYoloDetector:
         if image_bgr is None or image_bgr.size == 0 or image_bgr.ndim != 3:
             raise ValueError("image_bgr must be a non-empty color image")
 
-        original_h, original_w = image_bgr.shape[:2]
         input_image, scale, pad_x, pad_y = self._letterbox(image_bgr)
         blob = cv2.dnn.blobFromImage(
             input_image,
@@ -83,69 +186,16 @@ class OpenCVDNNYoloDetector:
             crop=False,
         )
         self.net.setInput(blob)
-        predictions = np.asarray(self.net.forward())
-
-        if predictions.ndim == 3 and predictions.shape[0] == 1:
-            predictions = predictions[0]
-        if predictions.ndim != 2:
-            raise RuntimeError(f"Unsupported YOLO output shape: {predictions.shape}")
-        if predictions.shape[0] <= 256 and predictions.shape[1] > predictions.shape[0]:
-            predictions = predictions.T
-        if predictions.shape[1] <= 4:
-            raise RuntimeError("Expected box coordinates followed by class scores")
-
-        boxes: list[list[int]] = []
-        scores: list[float] = []
-        class_ids: list[int] = []
-
-        for row in predictions:
-            class_scores = row[4:]
-            class_id = int(np.argmax(class_scores))
-            confidence = float(class_scores[class_id])
-            if confidence < self.confidence_threshold:
-                continue
-
-            cx, cy, box_w, box_h = (float(value) for value in row[:4])
-            x1 = int(round((cx - box_w / 2 - pad_x) / scale))
-            y1 = int(round((cy - box_h / 2 - pad_y) / scale))
-            x2 = int(round((cx + box_w / 2 - pad_x) / scale))
-            y2 = int(round((cy + box_h / 2 - pad_y) / scale))
-            x1 = max(0, min(original_w - 1, x1))
-            y1 = max(0, min(original_h - 1, y1))
-            x2 = max(0, min(original_w, x2))
-            y2 = max(0, min(original_h, y2))
-            if x2 <= x1 or y2 <= y1:
-                continue
-
-            boxes.append([x1, y1, x2 - x1, y2 - y1])
-            scores.append(confidence)
-            class_ids.append(class_id)
-
-        indices = cv2.dnn.NMSBoxes(
-            boxes, scores, self.confidence_threshold, self.nms_threshold
+        output = self.net.forward()
+        return postprocess_yolo_output(
+            output=output,
+            original_shape=image_bgr.shape[:2],
+            scale=scale,
+            pad_x=pad_x,
+            pad_y=pad_y,
+            confidence_threshold=self.confidence_threshold,
+            nms_threshold=self.nms_threshold,
         )
-        results: list[DetectionResult] = []
-        for raw_index in np.asarray(indices).reshape(-1):
-            index = int(raw_index)
-            x, y, box_w, box_h = boxes[index]
-            class_id = class_ids[index]
-            label = (
-                COCO_LABELS[class_id]
-                if 0 <= class_id < len(COCO_LABELS)
-                else f"class_{class_id}"
-            )
-            results.append(
-                DetectionResult(
-                    class_id=class_id,
-                    label=label,
-                    confidence=scores[index],
-                    x1=float(x),
-                    y1=float(y),
-                    x2=float(x + box_w),
-                    y2=float(y + box_h),
-                )
-            )
-        return results
 
 
 def build_detector() -> OpenCVDNNYoloDetector | None:

@@ -22,4 +22,4 @@ jobs:
       - name: Run tests
         env:
           MODEL_PATH: ""
-        run: pytest -q
+        run: python -m pytest -q

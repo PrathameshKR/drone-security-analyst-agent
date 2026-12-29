@@ -2,60 +2,70 @@
 
 A CPU-first, tool-using AI agent for analysing prerecorded drone surveillance videos in **Surveillance Replay Mode**.
 
-## Architecture baseline
+## Architecture
 
 - **API:** FastAPI
 - **Video processing:** OpenCV; sample at 1 frame per second using video-relative timestamps
-- **Detection:** YOLO ONNX through OpenCV DNN (CPU backend)
-- **Tracking:** lightweight IoU tracker initially; the tracker adapter can later be replaced by ByteTrack
+- **Detection:** YOLO11n exported to ONNX, executed with OpenCV DNN on CPU
+- **Tracking:** lightweight IoU tracker baseline; replaceable by ByteTrack
 - **Agent:** Gemini API for instruction parsing, tool selection, evidence interpretation, and investigation Q&A
-- **Persistence:** SQLite for local development; PostgreSQL when `DATABASE_URL` is configured
-- **Media:** local media directory; use persistent storage or object storage in deployment
+- **Persistence:** SQLite locally; PostgreSQL when `DATABASE_URL` is configured
+- **Media:** local media directory in development; persistent disk or object storage in deployment
 
 The replay processor is separate from the agent reasoning loop. It processes frames and emits structured observations; the agent invokes tools over those observations. Gemini is not called once per frame.
 
 ## Current implementation
 
-### Video library
+### Video library and sessions
 
 - Upload supported video formats: MP4, MOV, AVI, MKV, and WEBM.
-- Validate the uploaded file using OpenCV metadata.
-- Store video metadata, including duration, FPS, dimensions, and frame count.
-- List and retrieve registered videos.
-- Stream a stored source video through the API.
+- Validate uploaded files and persist video metadata.
+- Create isolated surveillance sessions for each analysis run.
+- Sample frames against the original video's timeline (default 1 FPS).
+- Store source frame index, source timestamp and JPEG evidence thumbnail.
+- Save detections when an ONNX model is configured.
 
-### Surveillance sessions
+### Object detection
 
-- Create a separate session for each analysis run.
-- Process the selected video at the configured replay sampling interval (default: one frame per second).
-- Store frame index and source-video-relative timestamp for each sampled frame.
-- Save a JPEG evidence thumbnail for each sampled frame.
-- Run the configured CPU ONNX detector when `MODEL_PATH` is set.
-- Keep each session's frame index and detections isolated from other sessions.
+The initial model baseline is **YOLO11n (nano), COCO pretrained**, exported as a fixed-size FP32 ONNX model. Inference runs through OpenCV DNN with its CPU backend. The production requirements do not include PyTorch or Ultralytics.
 
-When no ONNX model is configured, replay still indexes frames and stores thumbnails, but detection count remains zero. This is expected until a compatible model is configured.
+The detector adapter expects raw YOLO11 detection output with box coordinates and class scores, conventionally `[1, 84, 8400]` for the 80-class COCO model. It applies class-aware non-maximum suppression so overlapping detections from different classes do not suppress one another.
 
-The initial processing job uses FastAPI in-process background tasks. It is suitable for local development and a single-instance prototype; jobs are not durable across process restarts. A persistent worker/queue is a later scalability task.
+The pretrained COCO model is a general-purpose baseline, not an aerial/drone-specialist detector. We must evaluate it on representative drone frames and later fine-tune or replace it if small/distant targets are missed.
 
-## API endpoints
+## Export the model (one-time setup)
 
-All video and session endpoints are under `/api/v1`.
+Use a development machine with internet access. The exporter downloads the pretrained `yolo11n.pt` checkpoint if it is not already available, then produces the ONNX file.
 
-| Method | Endpoint | Purpose |
-|---|---|---|
-| POST | `/videos` | Upload a video (multipart field: `file`) |
-| GET | `/videos` | List the video library |
-| GET | `/videos/{video_id}` | Get video metadata |
-| GET | `/videos/{video_id}/file` | Stream the stored video |
-| POST | `/videos/{video_id}/sessions` | Create a new surveillance session |
-| GET | `/sessions/{session_id}` | Get session status and counters |
-| POST | `/sessions/{session_id}/process` | Queue replay frame indexing |
-| GET | `/sessions/{session_id}/frames` | List indexed frames |
-| GET | `/sessions/{session_id}/frames/{frame_index}/thumbnail` | Retrieve an evidence thumbnail |
+```bash
+pip install -r requirements-export.txt
+python scripts/export_yolo_onnx.py --weights yolo11n.pt --output models/yolo11n.onnx
+```
 
-The API also provides `/health`, `/api/v1/system`, and interactive documentation at `/docs`.
+This uses a fixed 640x640 input, FP32 weights and CPU export. The model is not committed to Git; `*.pt` and `*.onnx` files are ignored.
 
-## Quick start
+Set these values in your local `.env` after export:
+
+```text
+MODEL_PATH=./models/yolo11n.onnx
+MODEL_INPUT_SIZE=640
+MODEL_CONFIDENCE=0.25
+MODEL_NMS_IOU=0.45
+```
+
+Restart the FastAPI process after changing `.env`.
+
+## Validate ONNX on an image
+
+Run the validator against a representative frame from your drone video:
+
+```bash
+python scripts/validate_yolo_onnx.py --model models/yolo11n.onnx --image path/to/drone_frame.jpg
+```
+
+It prints the detected classes, confidence scores, pixel bounding boxes and CPU latency statistics. Use this as a sanity check before processing a full video. Benchmark on the same CPU instance intended for deployment; performance varies with CPU model, OpenCV build, image size and concurrent load.
+
+## Run the API
 
 Requires Python 3.10+.
 
@@ -75,23 +85,38 @@ cp .env.example .env
 uvicorn app.main:app --reload
 ```
 
-By default, local metadata is stored in `./data/agent.db` and uploaded media is stored in `./data/media`.
+Open http://127.0.0.1:8000/docs for interactive API documentation.
 
-## Example workflow
+## API endpoints
 
-1. Open `/docs`.
-2. Use `POST /api/v1/videos` to upload a video as the multipart field named `file`.
-3. Copy the returned video `id`.
-4. Use `POST /api/v1/videos/{video_id}/sessions` to create a session. The request body is optional; to override the sample interval, send `{"sample_interval_seconds": 1}`.
-5. Use `POST /api/v1/sessions/{session_id}/process`.
-6. Poll `GET /api/v1/sessions/{session_id}` until status is `completed` or `failed`.
-7. Retrieve indexed frames using `GET /api/v1/sessions/{session_id}/frames`.
+All video and session endpoints are under `/api/v1`.
 
-A session transitions through `created`, `queued`, `processing`, and either `completed` or `failed`.
+| Method | Endpoint | Purpose |
+|---|---|---|
+| POST | `/videos` | Upload a video (multipart field: `file`) |
+| GET | `/videos` | List the video library |
+| GET | `/videos/{video_id}` | Get video metadata |
+| GET | `/videos/{video_id}/file` | Stream the stored video |
+| POST | `/videos/{video_id}/sessions` | Create a surveillance session |
+| GET | `/videos/{video_id}/sessions` | List a video's sessions |
+| GET | `/sessions/{session_id}` | Get session status and counters |
+| POST | `/sessions/{session_id}/process` | Start replay processing |
+| GET | `/sessions/{session_id}/frames` | List indexed frames and detections |
+| GET | `/sessions/{session_id}/frames/{frame_index}/thumbnail` | Retrieve an evidence thumbnail |
+
+## Session workflow
+
+1. Upload a video with `POST /api/v1/videos`.
+2. Create a session with `POST /api/v1/videos/{video_id}/sessions`.
+3. Start it with `POST /api/v1/sessions/{session_id}/process`.
+4. Poll `GET /api/v1/sessions/{session_id}` until `completed` or `failed`.
+5. Retrieve indexed frames with `GET /api/v1/sessions/{session_id}/frames`.
+
+When `MODEL_PATH` is empty, the replay still indexes frames and creates thumbnails, but detections remain empty. When the model is configured, each sampled frame is passed through the detector and tracker, and its detection records are stored with that session.
 
 ## Database configuration
 
-Leave `DATABASE_URL` empty for local SQLite.
+Leave `DATABASE_URL` empty for local SQLite at `./data/agent.db`.
 
 For PostgreSQL, set:
 
@@ -103,21 +128,20 @@ Tables are initialized automatically at application startup for this prototype. 
 
 ## Media persistence in deployment
 
-The application stores uploaded videos and frame thumbnails under `MEDIA_ROOT`. A container's ordinary filesystem may be ephemeral. Before accepting real uploads on Render, attach a persistent disk mounted at `/var/data` (matching the supplied `render.yaml` media path), or replace local media storage with S3-compatible object storage. PostgreSQL alone does not persist the video bytes.
+Uploaded videos and frame thumbnails are stored under `MEDIA_ROOT`. A container's ordinary filesystem may be ephemeral. Before accepting real uploads on Render, attach a persistent disk mounted at `/var/data` (matching the supplied `render.yaml` media path), or move media storage to S3-compatible object storage. PostgreSQL alone does not persist video bytes.
 
-## Model setup
+The replay job currently runs as a FastAPI in-process background task. This is suitable for local development and a single-instance prototype, not a durable distributed job queue.
 
-The detector expects a YOLO ONNX export at `MODEL_PATH`. The initial adapter targets a common YOLOv8-style output layout. YOLO exports vary in tensor shape and post-processing, so validate the selected export against sample frames before a full replay. Production inference uses OpenCV DNN and does not require PyTorch or Ultralytics.
+## Licensing note
 
-## Timestamp rule
-
-Replay records use the source video's relative timestamp (seconds) and source frame index. Wall-clock timestamps are used only for audit fields such as session creation/start/completion.
+Ultralytics states that its YOLO code and trained models are available under AGPL-3.0 by default, with an Enterprise License option for certain proprietary/commercial use cases. Review the applicable license before using this model in a private or commercial FlytBase deployment. See the [Ultralytics licensing terms](https://www.ultralytics.com/license).
 
 ## Development principles
 
 - CPU-first; no GPU runtime assumption.
 - 1 FPS replay sampling by default.
-- Deterministic rules for measurable alerts; Gemini interprets evidence but does not invent detections.
-- Every alert should link to supporting frames, timestamps, and detections.
+- Use video-relative timestamps for evidence, not wall-clock timestamps.
+- Deterministic rules should handle measurable alerts; Gemini should interpret stored evidence, not invent detections.
+- Every alert should link to supporting frames, timestamps and detections.
 - Bound agent tool calls and validate all tool arguments/results.
-- Do not claim capabilities as complete until implemented and tested.
+- Do not claim functionality as complete until implemented and tested.
