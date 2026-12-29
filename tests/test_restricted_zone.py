@@ -72,6 +72,60 @@ def test_intrusion_emitted_only_on_outside_to_inside_transition():
     assert all(event["event_type"] == "restricted_zone_intrusion" for event in events)
 
 
+def test_incremental_zone_evaluation_keeps_track_state_between_sampled_frames():
+    polygon = [(0.2, 0.2), (0.8, 0.2), (0.8, 0.8), (0.2, 0.8)]
+    state = {}
+
+    outside = find_zone_entry_events(
+        [make_record(0, 0.0, [make_detection(4, 0, 400, 50, 500)])],
+        polygon,
+        500,
+        1000,
+        monitored_class_ids={2},
+        last_inside_by_track=state,
+    )
+    first_entry = find_zone_entry_events(
+        [make_record(30, 1.0, [make_detection(4, 250, 400, 350, 500)])],
+        polygon,
+        500,
+        1000,
+        monitored_class_ids={2},
+        last_inside_by_track=state,
+    )
+    still_inside = find_zone_entry_events(
+        [make_record(60, 2.0, [make_detection(4, 260, 410, 360, 510)])],
+        polygon,
+        500,
+        1000,
+        monitored_class_ids={2},
+        last_inside_by_track=state,
+    )
+    exits = find_zone_entry_events(
+        [make_record(90, 3.0, [make_detection(4, 0, 400, 50, 500)])],
+        polygon,
+        500,
+        1000,
+        monitored_class_ids={2},
+        last_inside_by_track=state,
+    )
+    reentry = find_zone_entry_events(
+        [make_record(120, 4.0, [make_detection(4, 250, 400, 350, 500)])],
+        polygon,
+        500,
+        1000,
+        monitored_class_ids={2},
+        last_inside_by_track=state,
+    )
+
+    assert outside == []
+    assert len(first_entry) == 1
+    assert first_entry[0]["entry_frame_index"] == 30
+    assert still_inside == []
+    assert exits == []
+    assert len(reentry) == 1
+    assert reentry[0]["entry_frame_index"] == 120
+
+
 def test_intrusion_respects_monitored_classes():
     polygon = [(0.2, 0.2), (0.8, 0.2), (0.8, 0.8), (0.2, 0.8)]
     records = [
