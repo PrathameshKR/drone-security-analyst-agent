@@ -17,6 +17,7 @@ from app.db.models import (
     RestrictedZone,
     SecurityEvent,
     SurveillanceSession,
+    TelemetrySample,
     VideoAsset,
 )
 from app.services.tracking.history import aggregate_track_histories
@@ -43,6 +44,31 @@ class SearchEventsArgs(BaseModel):
     min_video_timestamp_seconds: float | None = Field(default=None, ge=0)
     max_video_timestamp_seconds: float | None = Field(default=None, ge=0)
     limit: int = Field(default=20, ge=1, le=100)
+
+
+class GetTelemetryArgs(BaseModel):
+    session_id: str = Field(min_length=1, max_length=36)
+    timestamp_seconds: float | None = Field(default=None, ge=0)
+    tolerance_seconds: float = Field(default=1.0, ge=0, le=60)
+    start_seconds: float | None = Field(default=None, ge=0)
+    end_seconds: float | None = Field(default=None, ge=0)
+    limit: int = Field(default=200, ge=1, le=1000)
+
+    @model_validator(mode="after")
+    def validate_time_filters(self):
+        if self.timestamp_seconds is not None and (
+            self.start_seconds is not None or self.end_seconds is not None
+        ):
+            raise ValueError(
+                "Use timestamp_seconds or a start_seconds/end_seconds range, not both"
+            )
+        if (
+            self.start_seconds is not None
+            and self.end_seconds is not None
+            and self.start_seconds > self.end_seconds
+        ):
+            raise ValueError("start_seconds must be less than or equal to end_seconds")
+        return self
 
 
 class SearchFramesArgs(BaseModel):
@@ -280,6 +306,52 @@ def _search_events(db: Session, args: BaseModel) -> dict[str, Any]:
     }
 
 
+def _get_telemetry(db: Session, args: BaseModel) -> dict[str, Any]:
+    params = GetTelemetryArgs.model_validate(args)
+    _session_or_error(db, params.session_id)
+
+    statement = select(TelemetrySample).where(
+        TelemetrySample.session_id == params.session_id
+    )
+    if params.timestamp_seconds is not None:
+        statement = statement.where(
+            TelemetrySample.video_timestamp_seconds
+            >= max(0.0, params.timestamp_seconds - params.tolerance_seconds),
+            TelemetrySample.video_timestamp_seconds
+            <= params.timestamp_seconds + params.tolerance_seconds,
+        )
+    if params.start_seconds is not None:
+        statement = statement.where(
+            TelemetrySample.video_timestamp_seconds >= params.start_seconds
+        )
+    if params.end_seconds is not None:
+        statement = statement.where(
+            TelemetrySample.video_timestamp_seconds <= params.end_seconds
+        )
+
+    samples = db.scalars(
+        statement.order_by(TelemetrySample.video_timestamp_seconds).limit(params.limit)
+    ).all()
+    return {
+        "session_id": params.session_id,
+        "count": len(samples),
+        "source": samples[0].source if samples else None,
+        "time_basis": "video-relative seconds",
+        "samples": [
+            {
+                "video_timestamp_seconds": sample.video_timestamp_seconds,
+                "latitude": sample.latitude,
+                "longitude": sample.longitude,
+                "altitude_m": sample.altitude_m,
+                "speed_mps": sample.speed_mps,
+                "heading_degrees": sample.heading_degrees,
+                "source": sample.source,
+            }
+            for sample in samples
+        ],
+    }
+
+
 def _search_frames(db: Session, args: BaseModel) -> dict[str, Any]:
     params = SearchFramesArgs.model_validate(args)
     return search_frame_evidence(
@@ -470,6 +542,12 @@ class AgentToolRegistry:
                 "Find recorded security events and return frame-level evidence anchors.",
                 SearchEventsArgs,
                 _search_events,
+            ),
+            "get_telemetry": ToolSpec(
+                "get_telemetry",
+                "Retrieve simulated or imported drone telemetry synchronized to a surveillance session. Filter by a video-relative timestamp with tolerance or by a video-relative time range. Returns latitude, longitude, altitude, speed and heading.",
+                GetTelemetryArgs,
+                _get_telemetry,
             ),
             "search_frames": ToolSpec(
                 "search_frames",
