@@ -957,3 +957,77 @@ input:focus, select:focus, textarea:focus { border-color: #0f766e; box-shadow: 0
   height: 24px;
   color: var(--cyan);
 }
+
+
+/* Keep replay seeking available while the video is being inspected */
+.replay-panel {
+  overflow: visible;
+}
+.replay-timeline-panel {
+  position: sticky;
+  top: 68px;
+  z-index: 15;
+  margin: 0 14px 12px;
+  background: rgba(255,255,255,.97);
+  border-color: #dce7e6;
+  box-shadow: 0 5px 16px rgba(15,23,42,.07);
+  backdrop-filter: blur(10px);
+}
+.replay-timeline-panel .panel-heading {
+  min-height: 42px;
+  padding: 7px 12px 2px;
+  border-bottom: 0;
+}
+.replay-timeline-panel .panel-heading h2 {
+  font-size: 12px;
+}
+.replay-timeline-panel .timeline-ruler {
+  min-height: 59px;
+  height: 59px;
+  padding: 4px 12px 5px;
+}
+.replay-timeline-panel .timeline-mark {
+  height: 43px;
+}
+.replay-timeline-panel .mark-line {
+  height: 12px;
+}
+.replay-timeline-panel .mark-dot {
+  top: 9px;
+}
+.replay-timeline-panel .event-mark .mark-dot {
+  top: 8px;
+}
+.replay-timeline-panel .mark-label {
+  margin-top: 7px;
+}
+.player-media-column .video-stage {
+  max-height: min(52vh, 610px);
+}
+@media (max-width: 900px) {
+  .replay-timeline-panel {
+    top: 60px;
+    margin-left: 10px;
+    margin-right: 10px;
+  }
+  .player-media-column .video-stage {
+    max-height: min(48vh, 520px);
+  }
+}
+@media (max-width: 640px) {
+  .replay-timeline-panel {
+    top: 60px;
+    margin: 0 8px 10px;
+  }
+  .replay-timeline-panel .panel-heading {
+    padding-left: 9px;
+    padding-right: 9px;
+  }
+  .replay-timeline-panel .timeline-ruler {
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+  .player-media-column .video-stage {
+    max-height: 46vh;
+  }
+}
