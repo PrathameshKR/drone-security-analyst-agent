@@ -677,7 +677,19 @@ export default function App() {
     <div className="app-shell">
       <header className="topbar">
         <div className="brand-lockup">
-          <div className="brand-mark"><Shield size={20} /></div>
+          <div className="brand-mark" aria-label="Drone" title="Drone Security Analysis">
+            <svg className="brand-drone" viewBox="0 0 32 32" role="img" aria-hidden="true">
+              <g fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 12 8.4 8.4M20 12l3.6-3.6M12 20l-3.6 3.6M20 20l3.6 3.6" />
+                <path d="M12.5 13h7a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2v-2a2 2 0 0 1 2-2Z" />
+                <circle cx="6.5" cy="6.5" r="3.2" />
+                <circle cx="25.5" cy="6.5" r="3.2" />
+                <circle cx="6.5" cy="25.5" r="3.2" />
+                <circle cx="25.5" cy="25.5" r="3.2" />
+              </g>
+              <circle cx="16" cy="16" r="1.4" fill="currentColor" />
+            </svg>
+          </div>
           <div>
             <div className="brand-name">FLYTBASE <span>SECURITY SYSTEMS</span></div>
             <div className="brand-subtitle">DRONE SECURITY ANALYST</div>
