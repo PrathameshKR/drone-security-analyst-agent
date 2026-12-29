@@ -10,6 +10,7 @@ from app.db.models import (
     RestrictedZone,
     SecurityEvent,
     SurveillanceSession,
+    TelemetrySample,
 )
 from app.db.session import get_db
 from app.services.audit import record_audit
@@ -37,7 +38,11 @@ def _zone_read(zone: RestrictedZone) -> RestrictedZoneRead:
     )
 
 
-def _event_read(event: SecurityEvent, zone_name: str) -> SecurityEventRead:
+def _event_read(
+    event: SecurityEvent,
+    zone_name: str,
+    telemetry: TelemetrySample | None = None,
+) -> SecurityEventRead:
     return SecurityEventRead(
         id=event.id,
         session_id=event.session_id,
@@ -54,6 +59,19 @@ def _event_read(event: SecurityEvent, zone_name: str) -> SecurityEventRead:
         consensus_label=event.consensus_label,
         confidence=event.confidence,
         bounding_box=json.loads(event.bbox_json),
+        telemetry_context=(
+            {
+                "video_timestamp_seconds": telemetry.video_timestamp_seconds,
+                "location_label": telemetry.location_label,
+                "latitude": telemetry.latitude,
+                "longitude": telemetry.longitude,
+                "altitude_m": telemetry.altitude_m,
+                "speed_mps": telemetry.speed_mps,
+                "heading_degrees": telemetry.heading_degrees,
+                "source": telemetry.source,
+            }
+            if telemetry is not None else None
+        ),
         created_at=event.created_at,
     )
 
@@ -249,7 +267,18 @@ def list_session_events(
     if zone_id is not None:
         statement = statement.where(SecurityEvent.zone_id == zone_id)
 
-    return [
-        _event_read(event, zone_name)
-        for event, zone_name in db.execute(statement).all()
-    ]
+    results = []
+    for event, zone_name in db.execute(statement).all():
+        telemetry = db.scalar(
+            select(TelemetrySample)
+            .where(TelemetrySample.session_id == session_id)
+            .order_by(
+                func.abs(
+                    TelemetrySample.video_timestamp_seconds
+                    - event.entry_timestamp_seconds
+                )
+            )
+            .limit(1)
+        )
+        results.append(_event_read(event, zone_name, telemetry))
+    return results
