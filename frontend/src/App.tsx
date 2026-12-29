@@ -878,6 +878,23 @@ export default function App() {
                           {session && <span className={`status-chip ${statusClass(session.status)}`}>{session.status}</span>}
                         </div>
                       </div>
+                  <section className="panel timeline-panel replay-timeline-panel">
+                    <div className="panel-heading">
+                      <div><span className="eyebrow">SOURCE TIMECODE</span><h2>Evidence timeline</h2></div>
+                      <span className="muted small">{frames.length} indexed frames · {events.length} event markers</span>
+                    </div>
+                    <div className="timeline-ruler">
+                      {frames.length ? frames.map((frame) => {
+                        const hasEvents = events.some((item) => item.entry_frame_index === frame.frame_index);
+                        return (
+                          <button key={frame.id} className={`timeline-mark ${hasEvents ? "event-mark" : ""} ${activeFrame?.id === frame.id ? "current" : ""}`} title={`Frame ${frame.frame_index} · ${fmtTime(frame.video_timestamp_seconds)}`} onClick={() => seekTo(frame.video_timestamp_seconds)}>
+                            <span className="mark-line" /><span className="mark-dot" />
+                            <span className="mark-label">{fmtTime(frame.video_timestamp_seconds)}</span>
+                          </button>
+                        );
+                      }) : <div className="timeline-empty">Process a replay to populate frame timestamps.</div>}
+                    </div>
+                  </section>
                       {selectedVideo ? (
                         <div className="player-evidence-layout">
                           <div className="player-media-column">
@@ -1007,23 +1024,7 @@ export default function App() {
                     </section>
                   </div>
 
-                  <section className="panel timeline-panel">
-                    <div className="panel-heading">
-                      <div><span className="eyebrow">SOURCE TIMECODE</span><h2>Evidence timeline</h2></div>
-                      <span className="muted small">{frames.length} indexed frames · {events.length} event markers</span>
-                    </div>
-                    <div className="timeline-ruler">
-                      {frames.length ? frames.map((frame) => {
-                        const hasEvents = events.some((item) => item.entry_frame_index === frame.frame_index);
-                        return (
-                          <button key={frame.id} className={`timeline-mark ${hasEvents ? "event-mark" : ""} ${activeFrame?.id === frame.id ? "current" : ""}`} title={`Frame ${frame.frame_index} · ${fmtTime(frame.video_timestamp_seconds)}`} onClick={() => seekTo(frame.video_timestamp_seconds)}>
-                            <span className="mark-line" /><span className="mark-dot" />
-                            <span className="mark-label">{fmtTime(frame.video_timestamp_seconds)}</span>
-                          </button>
-                        );
-                      }) : <div className="timeline-empty">Process a replay to populate frame timestamps.</div>}
-                    </div>
-                  </section>
+
 
                   <section className="panel frame-search-panel">
                     <div className="panel-heading">
