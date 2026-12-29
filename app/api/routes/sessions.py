@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.observability import current_correlation_id
 from app.services.audit import record_audit
-from app.db.models import FrameRecord, SurveillanceSession, VideoAsset
+from app.db.models import FrameRecord, SurveillanceSession, TelemetrySample, VideoAsset
 from app.db.session import get_db
 from app.schemas.frame_search import FrameSearchPage
 from app.services.video.frame_index import search_frame_evidence
@@ -19,10 +19,12 @@ from app.schemas.surveillance_session import (
     SessionRead,
     TrackHistoryRead,
     TrackSummaryRead,
+    TelemetrySampleRead,
 )
 from app.services.tracking.history import aggregate_track_histories
 from app.services.video.session_processor import process_surveillance_session
 from app.services.video.storage import resolve_media_path
+from app.services.telemetry.simulator import simulate_telemetry_samples
 
 router = APIRouter()
 
@@ -60,6 +62,22 @@ def create_session(
         detector_enabled=False,
     )
     db.add(session)
+    db.flush()
+
+    telemetry_count = 0
+    if payload and payload.simulated_telemetry:
+        try:
+            telemetry_samples = simulate_telemetry_samples(
+                session_id=session.id,
+                duration_seconds=video.duration_seconds,
+                config=payload.simulated_telemetry,
+            )
+        except ValueError as exc:
+            db.rollback()
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        db.add_all(telemetry_samples)
+        telemetry_count = len(telemetry_samples)
+
     record_audit(
         db,
         component="api",
@@ -70,6 +88,8 @@ def create_session(
         context={
             "video_id": video.id,
             "sample_interval_seconds": interval,
+            "telemetry_source": "simulated" if telemetry_count else None,
+            "telemetry_samples_count": telemetry_count,
         },
     )
     db.commit()
@@ -104,6 +124,46 @@ def get_session(
     if session is None:
         raise HTTPException(status_code=404, detail="Session not found")
     return session
+
+
+
+
+@router.get(
+    "/sessions/{session_id}/telemetry",
+    response_model=list[TelemetrySampleRead],
+)
+def list_session_telemetry(
+    session_id: str,
+    start_seconds: float | None = Query(default=None, ge=0),
+    end_seconds: float | None = Query(default=None, ge=0),
+    limit: int = Query(default=5000, ge=1, le=10000),
+    db: Session = Depends(get_db),
+) -> list[TelemetrySampleRead]:
+    """Return telemetry samples synchronized to the source video's timeline."""
+    if db.get(SurveillanceSession, session_id) is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+    if start_seconds is not None and end_seconds is not None and start_seconds > end_seconds:
+        raise HTTPException(
+            status_code=422,
+            detail="start_seconds must be less than or equal to end_seconds",
+        )
+
+    statement = select(TelemetrySample).where(
+        TelemetrySample.session_id == session_id
+    )
+    if start_seconds is not None:
+        statement = statement.where(
+            TelemetrySample.video_timestamp_seconds >= start_seconds
+        )
+    if end_seconds is not None:
+        statement = statement.where(
+            TelemetrySample.video_timestamp_seconds <= end_seconds
+        )
+    statement = statement.order_by(asc(TelemetrySample.video_timestamp_seconds)).limit(limit)
+    return [
+        TelemetrySampleRead.model_validate(sample)
+        for sample in db.scalars(statement).all()
+    ]
 
 
 @router.post("/sessions/{session_id}/process", response_model=SessionRead)
