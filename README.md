@@ -9,7 +9,7 @@ A CPU-first, tool-using AI agent for analysing prerecorded drone surveillance vi
 - **Detection:** YOLO11n exported to ONNX, executed with OpenCV DNN on CPU
 - **Tracking:** timestamp-aware motion tracker with vehicle-class consensus and global Hungarian assignment
 - **Security rules:** deterministic restricted-zone intrusion detection on stored object tracks
-- **Agent:** Gemini API for instruction parsing, tool selection, evidence interpretation, and investigation Q&A
+- **Agent:** Gemini 3.8 Flash via Google Gen AI SDK, with manually dispatched, schema-validated read-only function tools
 - **Persistence:** SQLite locally; PostgreSQL when `DATABASE_URL` is configured
 - **Observability:** JSON operational logs on stdout, request correlation IDs, and queryable database audit records
 - **Media:** local media directory in development; persistent disk or object storage in deployment
@@ -57,6 +57,21 @@ Restricted zones are defined as polygons with normalized coordinates in the sour
 - `GET /api/v1/sessions/{session_id}/events` lists generated security events.
 
 Missing detections do not imply that an object exited a zone. Repeated evaluation is idempotent for the same zone, track and entry frame. The rule is deterministic and CPU-only; it does not infer intent or identify people.
+
+### Gemini surveillance analyst
+
+The analyst endpoint accepts a natural-language question and uses Gemini to decide which registered evidence tools to call. It does not run on every sampled frame; it runs only when an analyst submits a question.
+
+- `POST /api/v1/agent/query` accepts `query`, optional `session_id`, and `max_tool_calls` (1-6).
+- Registered read-only tools: `get_system_status`, `search_sessions`, `search_events`, `search_tracks`, `get_track_history`, `get_frame_evidence`, `get_video_timeline`, and `get_zone_configuration`.
+- Tool arguments are validated with Pydantic before execution. A server-side budget limits each investigation to at most six tool calls.
+- When a session is selected, the server injects that session ID into session-specific tools and blocks cross-session session discovery.
+- The SDK's automatic function dispatch is disabled. The API receives proposed tool calls, executes them locally, audits the result, and then sends the result back to Gemini.
+- The agent is instructed to cite session, frame, video-relative timestamp, track and event evidence; it must distinguish raw detections from class consensus and not claim person identity.
+- No write or configuration-changing tools are exposed yet. Zone changes and other consequential actions will require a separate confirmation workflow.
+- The model defaults to `gemini-3.8-flash`; override it with `GEMINI_MODEL`. Configure `GEMINI_API_KEY` before using the endpoint.
+
+The Python service uses the Google Gen AI SDK's documented manual function-calling flow, with automatic function execution disabled. The user prompt and tool results are passed as request-local content; no Gemini chat session is persisted by this implementation.
 
 ### Operational logging and audit search
 
@@ -154,6 +169,7 @@ All video and session endpoints are under `/api/v1`.
 | POST | `/sessions/{session_id}/zones/{zone_id}/evaluate` | Evaluate intrusion events for a completed session |
 | GET | `/sessions/{session_id}/events` | List generated security events |
 | GET | `/logs` | Filter and search persisted audit records |
+| POST | `/agent/query` | Ask Gemini to investigate stored surveillance evidence |
 | GET | `/sessions/{session_id}/frames/{frame_index}/thumbnail` | Retrieve an evidence thumbnail |
 
 ## Session workflow
