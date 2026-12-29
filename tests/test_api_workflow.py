@@ -42,11 +42,34 @@ def test_upload_create_session_and_index_replay(tmp_path):
         created = client.post(
             f"/api/v1/videos/{video['id']}/sessions",
             headers={"X-Correlation-ID": "workflow-correlation-001"},
+            json={
+                "sample_interval_seconds": 1,
+                "simulated_telemetry": {
+                    "start_latitude": 0.0,
+                    "start_longitude": 0.0,
+                    "altitude_m": 80.0,
+                    "speed_mps": 5.0,
+                    "heading_degrees": 90.0,
+                    "sample_interval_seconds": 1,
+                },
+            },
         )
         assert created.status_code == 201, created.text
         assert created.headers["x-correlation-id"] == "workflow-correlation-001"
         session_id = created.json()["id"]
         assert created.json()["status"] == "created"
+
+        telemetry_response = client.get(f"/api/v1/sessions/{session_id}/telemetry")
+        assert telemetry_response.status_code == 200, telemetry_response.text
+        telemetry = telemetry_response.json()
+        assert len(telemetry) == 4
+        assert [sample["video_timestamp_seconds"] for sample in telemetry] == [
+            0.0, 1.0, 2.0, 3.0
+        ]
+        assert all(sample["source"] == "simulated" for sample in telemetry)
+        assert all(sample["altitude_m"] == 80.0 for sample in telemetry)
+        assert all(sample["speed_mps"] == 5.0 for sample in telemetry)
+        assert telemetry[-1]["longitude"] > telemetry[0]["longitude"]
 
         # A source video cannot be removed while a replay session is active.
         with SessionLocal() as db:
