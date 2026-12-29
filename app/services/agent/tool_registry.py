@@ -94,15 +94,33 @@ class ToolSpec:
     requires_confirmation: bool = False
 
     def declaration(self) -> dict[str, Any]:
-        schema = self.args_model.model_json_schema()
-        # Function-calling providers need the object schema, not Pydantic metadata.
-        schema.pop("title", None)
-        schema.pop("$schema", None)
+        schema = _normalize_function_schema(self.args_model.model_json_schema())
         return {
             "name": self.name,
             "description": self.description,
             "parameters": schema,
         }
+
+
+def _normalize_function_schema(schema: dict[str, Any]) -> dict[str, Any]:
+    """Reduce Pydantic JSON Schema to the portable Gemini function schema subset."""
+    if "anyOf" in schema:
+        choices = [item for item in schema["anyOf"] if item.get("type") != "null"]
+        if len(choices) == 1:
+            return _normalize_function_schema(choices[0])
+
+    normalized: dict[str, Any] = {}
+    for key in ("type", "description", "enum", "required"):
+        if key in schema:
+            normalized[key] = schema[key]
+    if "properties" in schema:
+        normalized["properties"] = {
+            name: _normalize_function_schema(value)
+            for name, value in schema["properties"].items()
+        }
+    if "items" in schema:
+        normalized["items"] = _normalize_function_schema(schema["items"])
+    return normalized
 
 
 def _session_or_error(db: Session, session_id: str) -> SurveillanceSession:
@@ -454,6 +472,7 @@ class AgentToolRegistry:
         arguments: dict[str, Any] | None,
         *,
         budget: ToolCallBudget,
+        session_scope: str | None = None,
     ) -> dict[str, Any]:
         if not budget.consume():
             log_event(
@@ -479,8 +498,20 @@ class AgentToolRegistry:
                 "message": "The requested tool is not registered",
             }
 
+        scoped_arguments = dict(arguments or {})
+        if session_scope:
+            if "session_id" in tool.args_model.model_fields:
+                scoped_arguments["session_id"] = session_scope
+            elif tool_name == "search_sessions":
+                return {
+                    "ok": False,
+                    "tool_name": tool_name,
+                    "error": "session_scope_enforced",
+                    "message": "This query is restricted to the selected session",
+                }
+
         try:
-            validated_args = tool.args_model.model_validate(arguments or {})
+            validated_args = tool.args_model.model_validate(scoped_arguments)
         except ValidationError as exc:
             return {
                 "ok": False,
