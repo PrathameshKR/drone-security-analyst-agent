@@ -1,6 +1,9 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import text
+from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.db.session import get_db
 
 router = APIRouter()
 
@@ -25,4 +28,23 @@ def system_info() -> dict[str, object]:
             "configured": True,
             "implementation_status": "video library and sessions enabled",
         },
+    }
+
+
+
+@router.get("/system/readiness")
+def system_readiness(db: Session = Depends(get_db)) -> dict[str, object]:
+    """Verify that the API process can execute a simple database query."""
+    try:
+        db.execute(text("SELECT 1"))
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="API process is running, but the database is not reachable.",
+        ) from exc
+
+    return {
+        "status": "ready",
+        "database_backend": db.get_bind().dialect.name,
+        "agent_configured": bool(settings.gemini_api_key),
     }
