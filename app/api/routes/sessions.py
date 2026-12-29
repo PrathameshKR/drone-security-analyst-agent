@@ -13,7 +13,10 @@ from app.schemas.surveillance_session import (
     FrameRead,
     SessionCreate,
     SessionRead,
+    TrackHistoryRead,
+    TrackSummaryRead,
 )
+from app.services.tracking.history import aggregate_track_histories
 from app.services.video.session_processor import process_surveillance_session
 from app.services.video.storage import resolve_media_path
 
@@ -107,6 +110,60 @@ def start_session_processing(
     db.refresh(session)
     background_tasks.add_task(process_surveillance_session, session_id)
     return session
+
+
+def _load_session_track_histories(
+    session_id: str,
+    db: Session,
+) -> list[dict]:
+    session = db.get(SurveillanceSession, session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+
+    statement = (
+        select(FrameRecord)
+        .where(FrameRecord.session_id == session_id)
+        .order_by(asc(FrameRecord.video_timestamp_seconds))
+    )
+    records = db.scalars(statement).all()
+    return aggregate_track_histories(records)
+
+
+@router.get(
+    "/sessions/{session_id}/tracks",
+    response_model=list[TrackSummaryRead],
+)
+def list_session_tracks(
+    session_id: str,
+    min_observations: int = Query(default=1, ge=1, le=10000),
+    limit: int = Query(default=200, ge=1, le=1000),
+    db: Session = Depends(get_db),
+) -> list[TrackSummaryRead]:
+    histories = _load_session_track_histories(session_id, db)
+    summaries = [
+        TrackSummaryRead.model_validate(
+            {key: value for key, value in track.items() if key != "observations"}
+        )
+        for track in histories
+        if track["observation_count"] >= min_observations
+    ]
+    return summaries[:limit]
+
+
+@router.get(
+    "/sessions/{session_id}/tracks/{track_id}",
+    response_model=TrackHistoryRead,
+)
+def get_session_track(
+    session_id: str,
+    track_id: int,
+    db: Session = Depends(get_db),
+) -> TrackHistoryRead:
+    histories = _load_session_track_histories(session_id, db)
+    for track in histories:
+        if track["track_id"] == track_id:
+            return TrackHistoryRead.model_validate(track)
+    raise HTTPException(status_code=404, detail="Track not found in this session")
 
 
 @router.get("/sessions/{session_id}/frames", response_model=list[FrameRead])
