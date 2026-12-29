@@ -376,7 +376,7 @@ def _get_telemetry(db: Session, args: BaseModel) -> dict[str, Any]:
 
 def _search_frames(db: Session, args: BaseModel) -> dict[str, Any]:
     params = SearchFramesArgs.model_validate(args)
-    return search_frame_evidence(
+    result = search_frame_evidence(
         db,
         session_id=params.session_id,
         video_id=params.video_id,
@@ -391,6 +391,29 @@ def _search_frames(db: Session, args: BaseModel) -> dict[str, Any]:
         limit=params.limit,
         offset=0,
     )
+    for frame in result["items"]:
+        telemetry = db.scalar(
+            select(TelemetrySample)
+            .where(TelemetrySample.session_id == frame["session_id"])
+            .order_by(
+                func.abs(
+                    TelemetrySample.video_timestamp_seconds
+                    - frame["video_timestamp_seconds"]
+                )
+            )
+            .limit(1)
+        )
+        frame["telemetry_context"] = None if telemetry is None else {
+            "video_timestamp_seconds": telemetry.video_timestamp_seconds,
+            "location_label": telemetry.location_label,
+            "latitude": telemetry.latitude,
+            "longitude": telemetry.longitude,
+            "altitude_m": telemetry.altitude_m,
+            "speed_mps": telemetry.speed_mps,
+            "heading_degrees": telemetry.heading_degrees,
+            "source": telemetry.source,
+        }
+    return result
 
 
 def _load_histories(db: Session, session_id: str) -> list[dict[str, Any]]:
@@ -619,7 +642,7 @@ class AgentToolRegistry:
             ),
             "search_frames": ToolSpec(
                 "search_frames",
-                "Search sampled frame evidence by video-relative timestamp, time range, object label/class, or track ID. Returns frame indexes, timestamps, bounding boxes, and evidence thumbnail URLs.",
+                "Search sampled frame evidence by video-relative timestamp, time range, object label/class, or track ID. Returns frame indexes, detections, evidence thumbnails, and nearest timestamp-matched drone telemetry/property checkpoint context when available.",
                 SearchFramesArgs,
                 _search_frames,
             ),
