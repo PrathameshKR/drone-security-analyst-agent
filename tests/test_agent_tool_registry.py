@@ -15,6 +15,7 @@ def test_tool_registry_exposes_bounded_read_only_surveillance_tools():
         "get_frame_evidence",
         "get_video_timeline",
         "get_zone_configuration",
+        "search_frames",
     }
     assert all(tool["read_only"] for tool in tools)
     assert all(not tool["requires_confirmation"] for tool in tools)
@@ -27,6 +28,10 @@ def test_tool_declarations_include_json_argument_schemas():
 
     assert by_name["search_events"]["parameters"]["type"] == "object"
     assert "session_id" in by_name["search_events"]["parameters"]["properties"]
+    frame_search_properties = by_name["search_frames"]["parameters"]["properties"]
+    assert frame_search_properties["timestamp_seconds"]["type"] == "number"
+    assert frame_search_properties["object_label"]["type"] == "string"
+    assert frame_search_properties["track_id"]["type"] == "integer"
     assert by_name["get_track_history"]["parameters"]["properties"]["track_id"][
         "type"
     ] == "integer"
