@@ -1,7 +1,7 @@
 import json
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.db.models import FrameIndexState, FrameObject, FrameRecord, SurveillanceSession
@@ -188,7 +188,13 @@ def search_frame_evidence(
     )
     object_filters = []
     if object_label:
-        object_filters.append(FrameObject.label == object_label.strip().casefold())
+        normalized_label = object_label.strip().casefold()
+        object_filters.append(
+            or_(
+                FrameObject.label == normalized_label,
+                FrameObject.consensus_label == normalized_label,
+            )
+        )
     if class_id is not None:
         object_filters.append(FrameObject.class_id == class_id)
     if track_id is not None:
