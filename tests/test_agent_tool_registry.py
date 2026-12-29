@@ -16,6 +16,7 @@ def test_tool_registry_exposes_bounded_read_only_surveillance_tools():
         "get_video_timeline",
         "get_zone_configuration",
         "search_frames",
+        "get_telemetry",
     }
     assert all(tool["read_only"] for tool in tools)
     assert all(not tool["requires_confirmation"] for tool in tools)
@@ -32,6 +33,7 @@ def test_tool_declarations_include_json_argument_schemas():
     assert frame_search_properties["timestamp_seconds"]["type"] == "number"
     assert frame_search_properties["object_label"]["type"] == "string"
     assert frame_search_properties["track_id"]["type"] == "integer"
+    assert by_name["get_telemetry"]["parameters"]["properties"]["timestamp_seconds"]["type"] == "number"
     assert by_name["get_track_history"]["parameters"]["properties"]["track_id"][
         "type"
     ] == "integer"
