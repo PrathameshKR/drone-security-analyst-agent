@@ -44,6 +44,13 @@ def init_db() -> None:
         for index in table.indexes:
             index.create(bind=engine, checkfirst=True)
 
+    # Backfill frame/object search rows for sessions processed before this index
+    # existed. The per-frame index state makes this operation idempotent.
+    from app.services.video.frame_index import backfill_frame_object_index
+
+    with SessionLocal() as db:
+        backfill_frame_object_index(db)
+
 
 def get_db() -> Generator[Session, None, None]:
     db = SessionLocal()
