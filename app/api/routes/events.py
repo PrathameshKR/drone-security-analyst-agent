@@ -2,7 +2,7 @@ import json
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import asc, desc, select
+from sqlalchemy import asc, desc, func, select
 from sqlalchemy.orm import Session
 
 from app.db.models import (
@@ -185,13 +185,11 @@ def evaluate_restricted_zone(
         new_events += 1
 
     db.commit()
-    total_events = db.scalar(
-        select(SecurityEvent.id).where(SecurityEvent.zone_id == zone_id)
-    )
-    total_count = len(db.scalars(
-        select(SecurityEvent)
+    total_count = db.scalar(
+        select(func.count())
+        .select_from(SecurityEvent)
         .where(SecurityEvent.zone_id == zone_id)
-    ).all())
+    ) or 0
 
     return ZoneEvaluationRead(
         zone_id=zone_id,
