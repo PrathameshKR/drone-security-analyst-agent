@@ -29,6 +29,7 @@ def _detection(
     class_id: int,
     track_id: int,
     confidence: float = 0.9,
+    consensus_label: str | None = None,
 ) -> dict:
     return {
         "class_id": class_id,
@@ -40,7 +41,7 @@ def _detection(
         "y2": 80.0,
         "track_id": track_id,
         "consensus_class_id": class_id,
-        "consensus_label": label,
+        "consensus_label": consensus_label or label,
         "class_consensus": 0.95,
         "class_consensus_status": "confirmed",
     }
@@ -82,7 +83,9 @@ def _seed_legacy_frames(db: Session) -> str:
             frame_index=0,
             video_timestamp_seconds=0.0,
             thumbnail_relative_path=None,
-            detections_json=json.dumps([_detection("car", 2, 17)]),
+            detections_json=json.dumps([
+                _detection("car", 2, 17, consensus_label="motorcycle")
+            ]),
         ),
         FrameRecord(
             session_id=session_id,
@@ -154,6 +157,16 @@ def test_frame_search_filters_by_object_label_and_track_id():
         assert by_label["total"] == 1
         assert by_label["items"][0]["frame_index"] == 0
         assert by_label["items"][0]["objects"][0]["track_id"] == 17
+
+        by_consensus = search_frame_evidence(
+            db,
+            session_id=session_id,
+            object_label="motorcycle",
+        )
+        assert by_consensus["total"] == 1
+        assert by_consensus["items"][0]["frame_index"] == 0
+        assert by_consensus["items"][0]["objects"][0]["label"] == "car"
+        assert by_consensus["items"][0]["objects"][0]["consensus_label"] == "motorcycle"
 
         by_track = search_frame_evidence(
             db,
