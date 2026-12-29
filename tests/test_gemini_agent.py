@@ -94,3 +94,46 @@ def test_gemini_agent_manually_executes_tool_and_returns_result_to_model():
         assert "agent.query.completed" in audit_actions
     finally:
         db.close()
+
+
+def test_gemini_provider_failure_persists_stage_and_sanitized_detail():
+    import json
+
+    db = make_db()
+
+    class FailingModels:
+        def generate_content(self, **kwargs):
+            raise RuntimeError(
+                "403 PERMISSION_DENIED: API key=AIza" + "A" * 35 + " is restricted"
+            )
+
+    class FailingClient:
+        models = FailingModels()
+
+        def close(self):
+            pass
+
+    try:
+        try:
+            run_investigation(
+                db,
+                query="Summarize security events.",
+                client=FailingClient(),
+            )
+            assert False, "Expected the provider failure to be raised"
+        except RuntimeError:
+            pass
+
+        failed = db.scalar(
+            select(AuditLog).where(AuditLog.action == "agent.query.failed")
+        )
+        assert failed is not None
+        assert "gemini_generate_content" in failed.message
+        assert "[REDACTED_API_KEY]" in failed.message
+        assert "AIza" not in failed.message
+        context = json.loads(failed.context_json)
+        assert context["failure_stage"] == "gemini_generate_content"
+        assert context["error_type"] == "RuntimeError"
+        assert "[REDACTED_API_KEY]" in context["error_detail"]
+    finally:
+        db.close()
