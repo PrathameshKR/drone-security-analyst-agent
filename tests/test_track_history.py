@@ -12,7 +12,15 @@ def make_record(frame_index, timestamp, detections):
     )
 
 
-def make_detection(track_id, class_id, label, confidence, consensus=None):
+def make_detection(
+    track_id,
+    class_id,
+    label,
+    confidence,
+    consensus=None,
+    class_share=1.0,
+    observation_count=1,
+):
     return {
         "track_id": track_id,
         "class_id": class_id,
@@ -24,8 +32,8 @@ def make_detection(track_id, class_id, label, confidence, consensus=None):
         "y2": 180,
         "consensus_class_id": consensus[0] if consensus else None,
         "consensus_label": consensus[1] if consensus else None,
-        "class_consensus": consensus[2] if consensus else None,
-        "class_observation_count": 3 if consensus else 1,
+        "class_consensus": consensus[2] if consensus else class_share,
+        "class_observation_count": observation_count,
         "class_consensus_status": "confirmed" if consensus else "pending",
     }
 
@@ -33,21 +41,24 @@ def make_detection(track_id, class_id, label, confidence, consensus=None):
 def test_history_aggregates_raw_classes_and_latest_consensus():
     records = [
         make_record(31, 1.03, [
-            make_detection(7, 2, "car", 0.333),
+            make_detection(7, 2, "car", 0.333, observation_count=1),
         ]),
         make_record(61, 2.03, [
-            make_detection(7, 3, "motorcycle", 0.303),
+            make_detection(
+                7, 3, "motorcycle", 0.303,
+                class_share=0.503, observation_count=2,
+            ),
         ]),
         make_record(121, 4.03, [
             make_detection(
                 7, 3, "motorcycle", 0.454,
-                (3, "motorcycle", 0.729),
+                (3, "motorcycle", 0.729), observation_count=3,
             ),
         ]),
         make_record(151, 5.03, [
             make_detection(
                 7, 3, "motorcycle", 0.262,
-                (3, "motorcycle", 0.790),
+                (3, "motorcycle", 0.790), observation_count=4,
             ),
         ]),
     ]
@@ -65,9 +76,28 @@ def test_history_aggregates_raw_classes_and_latest_consensus():
     assert track["consensus_label"] == "motorcycle"
     assert track["class_consensus"] == 0.790
     assert track["class_consensus_status"] == "confirmed"
+    assert track["class_observation_count"] == 4
     assert [item["label"] for item in track["observations"]] == [
         "car", "motorcycle", "motorcycle", "motorcycle"
     ]
+
+
+def test_pending_history_preserves_class_score_and_observation_count():
+    records = [
+        make_record(0, 0.0, [
+            make_detection(4, 2, "car", 0.37, class_share=1.0, observation_count=1),
+        ]),
+        make_record(31, 1.03, [
+            make_detection(4, 3, "motorcycle", 0.30, class_share=0.503, observation_count=2),
+        ]),
+    ]
+
+    track = aggregate_track_histories(records)[0]
+    assert track["consensus_class_id"] is None
+    assert track["consensus_label"] is None
+    assert track["class_consensus_status"] == "pending"
+    assert track["class_observation_count"] == 2
+    assert track["class_consensus"] == 0.503
 
 
 def test_history_ignores_untracked_detections_and_invalid_json():
