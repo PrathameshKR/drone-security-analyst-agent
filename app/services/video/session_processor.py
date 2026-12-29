@@ -1,5 +1,6 @@
 import json
 import logging
+from bisect import bisect_left
 import time
 from dataclasses import asdict
 from datetime import datetime, timezone
@@ -14,6 +15,7 @@ from app.db.models import (
     RestrictedZone,
     SecurityEvent,
     SurveillanceSession,
+    TelemetrySample,
     VideoAnalysisSummary,
     VideoAsset,
 )
@@ -299,6 +301,32 @@ def process_surveillance_session(
             active_zones.append((zone, polygon, monitored_class_ids))
             zone_track_states[zone.id] = {}
 
+        telemetry_samples = db.scalars(
+            select(TelemetrySample)
+            .where(TelemetrySample.session_id == session.id)
+            .order_by(asc(TelemetrySample.video_timestamp_seconds))
+        ).all()
+        telemetry_times = [
+            sample.video_timestamp_seconds for sample in telemetry_samples
+        ]
+
+        def telemetry_at(timestamp_seconds: float):
+            if not telemetry_samples:
+                return None
+            right = bisect_left(telemetry_times, timestamp_seconds)
+            candidates = []
+            if right < len(telemetry_samples):
+                candidates.append(telemetry_samples[right])
+            if right > 0:
+                candidates.append(telemetry_samples[right - 1])
+            nearest = min(
+                candidates,
+                key=lambda sample: abs(
+                    sample.video_timestamp_seconds - timestamp_seconds
+                ),
+            )
+            return nearest
+
         live_security_events = 0
 
         for sampled in iter_sampled_frames(
@@ -381,9 +409,37 @@ def process_surveillance_session(
                             "entry_timestamp_seconds": item["entry_timestamp_seconds"],
                             "observed_label": item["observed_label"],
                             "severity": zone.severity,
+                            "telemetry_context": telemetry_context,
                         },
                     )
                     frame_events += 1
+                    correlated_telemetry = telemetry_at(
+                        item["entry_timestamp_seconds"]
+                    )
+                    telemetry_context = None if correlated_telemetry is None else {
+                        "location_label": correlated_telemetry.location_label,
+                        "latitude": correlated_telemetry.latitude,
+                        "longitude": correlated_telemetry.longitude,
+                        "altitude_m": correlated_telemetry.altitude_m,
+                        "speed_mps": correlated_telemetry.speed_mps,
+                        "heading_degrees": correlated_telemetry.heading_degrees,
+                        "source": correlated_telemetry.source,
+                        "video_timestamp_seconds": correlated_telemetry.video_timestamp_seconds,
+                    }
+                    record_audit(
+                        db,
+                        component="rules",
+                        action="security.alert.telemetry_context",
+                        status="success" if telemetry_context else "not_available",
+                        message="Nearest timestamp-matched drone telemetry for security alert",
+                        session_id=session.id,
+                        context={
+                            "zone_id": zone.id,
+                            "entry_frame_index": item["entry_frame_index"],
+                            "entry_timestamp_seconds": item["entry_timestamp_seconds"],
+                            "telemetry_context": telemetry_context,
+                        },
+                    )
                     log_event(
                         "security.alert.created",
                         "Restricted-zone entry detected during live video analysis",
@@ -395,6 +451,14 @@ def process_surveillance_session(
                         video_timestamp_seconds=item["entry_timestamp_seconds"],
                         frame_index=item["entry_frame_index"],
                         observed_label=item["observed_label"],
+                        telemetry_location=(
+                            correlated_telemetry.location_label
+                            if correlated_telemetry else None
+                        ),
+                        telemetry_source=(
+                            correlated_telemetry.source
+                            if correlated_telemetry else None
+                        ),
                     )
 
             live_security_events += frame_events
