@@ -18,7 +18,7 @@ class Settings(BaseSettings):
     media_root: str = "./data/media"
 
     gemini_api_key: str | None = None
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.8-flash"
     database_url: str | None = None
 
     model_config = SettingsConfigDict(
