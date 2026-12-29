@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, ty
 import {
   Activity, AlertTriangle, ArrowUpRight, Bot, Boxes, Check, ChevronDown,
   CircleDot, FileSearch, Film, FolderOpen, Loader2, MapPin,
-  Play, Plus, RefreshCw, Search, Send, Shield, Upload, Video, X,
+  Play, Plus, RefreshCw, Search, Send, Shield, Trash2, Upload, Video, X,
 } from "lucide-react";
 import "./styles.css";
 
@@ -144,6 +144,7 @@ function statusClass(value: string) {
 
 export default function App() {
   const [tab, setTab] = useState<"review" | "logs">("review");
+  const [reviewTab, setReviewTab] = useState<"overview" | "tracks" | "zones" | "analyst">("overview");
   const [videos, setVideos] = useState<VideoAsset[]>([]);
   const [sessions, setSessions] = useState<SurveillanceSession[]>([]);
   const [selectedVideoId, setSelectedVideoId] = useState("");
@@ -165,6 +166,8 @@ export default function App() {
   const [zoneSeverity, setZoneSeverity] = useState("high");
   const [drawMode, setDrawMode] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [videoToDelete, setVideoToDelete] = useState<VideoAsset | null>(null);
+  const [deletingVideoId, setDeletingVideoId] = useState("");
   const [processing, setProcessing] = useState(false);
   const [loadingReview, setLoadingReview] = useState(false);
   const [error, setError] = useState("");
@@ -378,6 +381,40 @@ export default function App() {
     }
   };
 
+  const confirmDeleteVideo = async () => {
+    if (!videoToDelete || deletingVideoId) return;
+    const target = videoToDelete;
+    setDeletingVideoId(target.id);
+    setError("");
+    setNotice("");
+    try {
+      await api<void>(`/api/v1/videos/${target.id}`, { method: "DELETE" });
+      const remainingVideos = videos.filter((item) => item.id !== target.id);
+      setVideos(remainingVideos);
+      if (selectedVideoId === target.id) {
+        videoRef.current?.pause();
+        setSelectedVideoId(remainingVideos[0]?.id || "");
+        setSelectedSessionId("");
+        setSession(null);
+        setFrames([]);
+        setTracks([]);
+        setEvents([]);
+        setZones([]);
+        setSelectedTrack(null);
+        setSelectedZoneId("");
+        setFrameSearchResults(null);
+        setZonePoints([]);
+        setDrawMode(false);
+      }
+      setVideoToDelete(null);
+      setNotice(`Deleted ${target.original_filename} and its associated replay data.`);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setDeletingVideoId("");
+    }
+  };
+
   const createSession = async () => {
     if (!selectedVideo) return;
     setError(""); setNotice("");
@@ -586,8 +623,21 @@ export default function App() {
           <div className="page-heading">
             <div>
               <div className="eyebrow">OPERATIONS / {tab === "review" ? "VIDEO REVIEW" : "OBSERVABILITY"}</div>
-              <h1>{tab === "review" ? "Surveillance review" : "Audit & operational logs"}</h1>
-              <p>{tab === "review" ? "Inspect replay evidence, track objects and investigate security events." : "Search traceable system actions and processing records."}</p>
+              <h1>{tab === "logs" ? "Audit & operational logs" : (
+                reviewTab === "overview" ? "Surveillance overview" :
+                reviewTab === "tracks" ? "Tracked objects" :
+                reviewTab === "zones" ? "Restricted zones" : "AI analyst"
+              )}</h1>
+              <p>{tab === "logs"
+                ? "Search traceable system actions and processing records."
+                : reviewTab === "overview"
+                  ? "Manage source videos and inspect replay evidence."
+                  : reviewTab === "tracks"
+                    ? "Inspect object tracks, class consensus and frame-by-frame observations."
+                    : reviewTab === "zones"
+                      ? "Configure monitored polygons and review deterministic security events."
+                      : "Investigate stored surveillance evidence using natural language."
+              }</p>
             </div>
             {tab === "review" && (
               <div className="heading-actions">
@@ -604,168 +654,175 @@ export default function App() {
 
           {tab === "review" ? (
             <>
-              <section className="metrics-grid">
-                <Metric icon={<Film size={16} />} label="VIDEO LIBRARY" value={String(videos.length).padStart(2, "0")} detail="Uploaded assets" />
-                <Metric icon={<Activity size={16} />} label="SAMPLED FRAMES" value={String(session?.sampled_frames_count ?? 0)} detail="Replay observations" />
-                <Metric icon={<Boxes size={16} />} label="DETECTIONS" value={String(session?.detections_count ?? 0)} detail={session?.detector_enabled ? "YOLO ONNX · CPU" : "Detector not configured"} />
-                <Metric icon={<AlertTriangle size={16} />} label="SECURITY EVENTS" value={String(events.length)} detail="Recorded rule events" />
-              </section>
+              <nav className="review-tabs" aria-label="Video review sections">
+                <button className={reviewTab === "overview" ? "active" : ""} onClick={() => setReviewTab("overview")}><Video size={15} /> Overview</button>
+                <button className={reviewTab === "tracks" ? "active" : ""} onClick={() => setReviewTab("tracks")}><Boxes size={15} /> Tracked objects <span>{tracks.length}</span></button>
+                <button className={reviewTab === "zones" ? "active" : ""} onClick={() => setReviewTab("zones")}><MapPin size={15} /> Restricted zones <span>{zones.length}</span></button>
+                <button className={reviewTab === "analyst" ? "active" : ""} onClick={() => setReviewTab("analyst")}><Bot size={15} /> AI analyst</button>
+              </nav>
 
-              <div className="review-grid">
-                <section className="panel video-library">
-                  <div className="panel-heading">
-                    <div><span className="eyebrow">SOURCE ASSETS</span><h2>Video library</h2></div>
-                    <span className="count-pill">{videos.length}</span>
-                  </div>
-                  {videos.length === 0 ? (
-                    <div className="empty-state compact"><FolderOpen size={26} /><strong>No videos uploaded</strong><span>Add a recording to start a replay.</span></div>
-                  ) : (
-                    <div className="video-list">
-                      {videos.map((video) => (
-                        <button key={video.id} className={`video-card ${video.id === selectedVideoId ? "selected" : ""}`} onClick={() => setSelectedVideoId(video.id)}>
-                          <div className="video-thumb"><Film size={18} /></div>
-                          <div className="video-meta">
-                            <strong title={video.original_filename}>{video.original_filename}</strong>
-                            <span>{video.width} × {video.height} · {fmtTime(video.duration_seconds)} · {fmtBytes(video.file_size_bytes)}</span>
+              {reviewTab === "overview" && (
+                <>
+                  <section className="metrics-grid">
+                    <Metric icon={<Film size={16} />} label="VIDEO LIBRARY" value={String(videos.length).padStart(2, "0")} detail="Uploaded assets" />
+                    <Metric icon={<Activity size={16} />} label="SAMPLED FRAMES" value={String(session?.sampled_frames_count ?? 0)} detail="Replay observations" />
+                    <Metric icon={<Boxes size={16} />} label="DETECTIONS" value={String(session?.detections_count ?? 0)} detail={session?.detector_enabled ? "YOLO ONNX · CPU" : "Detector not configured"} />
+                    <Metric icon={<AlertTriangle size={16} />} label="SECURITY EVENTS" value={String(events.length)} detail="Recorded rule events" />
+                  </section>
+
+                  <div className="review-grid">
+                    <section className="panel video-library">
+                      <div className="panel-heading">
+                        <div><span className="eyebrow">SOURCE ASSETS</span><h2>Video library</h2></div>
+                        <span className="count-pill">{videos.length}</span>
+                      </div>
+                      {videos.length === 0 ? (
+                        <div className="empty-state compact"><FolderOpen size={26} /><strong>No videos uploaded</strong><span>Add a recording to start a replay.</span></div>
+                      ) : (
+                        <div className="video-list">
+                          {videos.map((video) => (
+                            <div key={video.id} className={`video-card ${video.id === selectedVideoId ? "selected" : ""}`}>
+                              <button className="video-card-select" onClick={() => setSelectedVideoId(video.id)}>
+                                <span className="video-thumb"><Film size={18} /></span>
+                                <span className="video-meta">
+                                  <strong title={video.original_filename}>{video.original_filename}</strong>
+                                  <span>{video.width} × {video.height} · {fmtTime(video.duration_seconds)} · {fmtBytes(video.file_size_bytes)}</span>
+                                </span>
+                                {video.id === selectedVideoId && <span className="selection-dot" />}
+                              </button>
+                              <button
+                                className="video-delete-button"
+                                title={`Delete ${video.original_filename}`}
+                                aria-label={`Delete ${video.original_filename}`}
+                                onClick={() => setVideoToDelete(video)}
+                                disabled={deletingVideoId === video.id}
+                              >
+                                {deletingVideoId === video.id ? <Loader2 size={15} className="spin" /> : <Trash2 size={15} />}
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {selectedVideo && (
+                        <div className="session-create">
+                          <div className="small-label">SELECTED SOURCE</div>
+                          <strong>{selectedVideo.original_filename}</strong>
+                          <button className="button primary full" onClick={createSession}><Plus size={15} /> Create 1 FPS replay session</button>
+                        </div>
+                      )}
+                    </section>
+
+                    <section className="panel replay-panel">
+                      <div className="panel-heading replay-heading">
+                        <div><span className="eyebrow">VIDEO EVIDENCE</span><h2>Replay player</h2></div>
+                        <div className="player-controls-top">
+                          {loadingReview && <span className="muted small"><Loader2 size={13} className="spin" /> Syncing</span>}
+                          <select value={selectedSessionId} onChange={(e) => setSelectedSessionId(e.target.value)} disabled={!sessions.length}>
+                            <option value="">Select replay session</option>
+                            {sessions.map((item) => <option key={item.id} value={item.id}>{item.id.slice(0, 8)} · {item.status}</option>)}
+                          </select>
+                          {session && <span className={`status-chip ${statusClass(session.status)}`}>{session.status}</span>}
+                        </div>
+                      </div>
+                      {selectedVideo ? (
+                        <div className="player-wrap">
+                          <div className="video-stage" style={{
+                            aspectRatio: `${selectedVideo.width} / ${selectedVideo.height}`,
+                            maxWidth: selectedVideo.height > selectedVideo.width
+                              ? `${Math.round(650 * selectedVideo.width / selectedVideo.height)}px`
+                              : undefined,
+                          }}>
+                            <video
+                              ref={videoRef}
+                              src={apiUrl(`/api/v1/videos/${selectedVideo.id}/file`)}
+                              controls
+                              playsInline
+                              onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+                              onLoadedMetadata={(e) => setCurrentTime(e.currentTarget.currentTime)}
+                            />
+                            <canvas
+                              ref={overlayRef}
+                              className={`overlay-canvas ${drawMode ? "drawing" : ""}`}
+                              onClick={onCanvasClick}
+                              style={{ pointerEvents: drawMode ? "auto" : "none" }}
+                            />
+                            <div className="player-timecode">{fmtTime(currentTime)} <span>/</span> {fmtTime(selectedVideo.duration_seconds)}</div>
                           </div>
-                          {video.id === selectedVideoId && <span className="selection-dot" />}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                  {selectedVideo && (
-                    <div className="session-create">
-                      <div className="small-label">SELECTED SOURCE</div>
-                      <strong>{selectedVideo.original_filename}</strong>
-                      <button className="button primary full" onClick={createSession}><Plus size={15} /> Create 1 FPS replay session</button>
-                    </div>
-                  )}
-                </section>
-
-                <section className="panel replay-panel">
-                  <div className="panel-heading replay-heading">
-                    <div><span className="eyebrow">VIDEO EVIDENCE</span><h2>Replay player</h2></div>
-                    <div className="player-controls-top">
-                      {loadingReview && <span className="muted small"><Loader2 size={13} className="spin" /> Syncing</span>}
-                      <select value={selectedSessionId} onChange={(e) => setSelectedSessionId(e.target.value)} disabled={!sessions.length}>
-                        <option value="">Select replay session</option>
-                        {sessions.map((item) => <option key={item.id} value={item.id}>{item.id.slice(0, 8)} · {item.status}</option>)}
-                      </select>
-                      {session && <span className={`status-chip ${statusClass(session.status)}`}>{session.status}</span>}
-                    </div>
+                          <div className="player-caption">
+                            <span><CircleDot size={13} /> {activeFrame ? `Frame ${activeFrame.frame_index} · ${activeFrame.detections.length} detections` : "No sampled evidence at this timestamp"}</span>
+                            <span>{selectedVideo.width} × {selectedVideo.height}</span>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="empty-state player-empty"><Video size={30} /><strong>Select a video</strong><span>Upload or choose a source asset to load its replay.</span></div>
+                      )}
+                      {session?.status === "created" && (
+                        <div className="session-action-bar">
+                          <span>Session is ready to process at {session.sample_interval_seconds} FPS.</span>
+                          <button className="button primary" onClick={startProcessing} disabled={processing}><Play size={15} /> {processing ? "Queueing…" : "Process replay"}</button>
+                        </div>
+                      )}
+                      {session && ["queued", "processing"].includes(session.status) && (
+                        <div className="processing-bar"><Loader2 className="spin" size={16} /> Replay processing in progress · {session.sampled_frames_count} frames indexed</div>
+                      )}
+                      {session?.status === "failed" && <div className="alert error inline-alert">{session.error_message || "Replay processing failed."}</div>}
+                    </section>
                   </div>
-                  {selectedVideo ? (
-                    <div className="player-wrap">
-                      <div className="video-stage" style={{
-                        aspectRatio: `${selectedVideo.width} / ${selectedVideo.height}`,
-                        maxWidth: selectedVideo.height > selectedVideo.width
-                          ? `${Math.round(650 * selectedVideo.width / selectedVideo.height)}px`
-                          : undefined,
-                      }}>
-                        <video
-                          ref={videoRef}
-                          src={apiUrl(`/api/v1/videos/${selectedVideo.id}/file`)}
-                          controls
-                          playsInline
-                          onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
-                          onLoadedMetadata={(e) => setCurrentTime(e.currentTarget.currentTime)}
-                        />
-                        <canvas
-                          ref={overlayRef}
-                          className={`overlay-canvas ${drawMode ? "drawing" : ""}`}
-                          onClick={onCanvasClick}
-                          style={{ pointerEvents: drawMode ? "auto" : "none" }}
-                        />
-                        <div className="player-timecode">{fmtTime(currentTime)} <span>/</span> {fmtTime(selectedVideo.duration_seconds)}</div>
-                      </div>
-                      <div className="player-caption">
-                        <span><CircleDot size={13} /> {activeFrame ? `Frame ${activeFrame.frame_index} · ${activeFrame.detections.length} detections` : "No sampled evidence at this timestamp"}</span>
-                        <span>{selectedVideo.width} × {selectedVideo.height}</span>
-                      </div>
+
+                  <section className="panel timeline-panel">
+                    <div className="panel-heading">
+                      <div><span className="eyebrow">SOURCE TIMECODE</span><h2>Evidence timeline</h2></div>
+                      <span className="muted small">{frames.length} indexed frames · {events.length} event markers</span>
                     </div>
-                  ) : (
-                    <div className="empty-state player-empty"><Video size={30} /><strong>Select a video</strong><span>Upload or choose a source asset to load its replay.</span></div>
-                  )}
-                  {session?.status === "created" && (
-                    <div className="session-action-bar">
-                      <span>Session is ready to process at {session.sample_interval_seconds} FPS.</span>
-                      <button className="button primary" onClick={startProcessing} disabled={processing}><Play size={15} /> {processing ? "Queueing…" : "Process replay"}</button>
+                    <div className="timeline-ruler">
+                      {frames.length ? frames.map((frame) => {
+                        const hasEvents = events.some((item) => item.entry_frame_index === frame.frame_index);
+                        return (
+                          <button key={frame.id} className={`timeline-mark ${hasEvents ? "event-mark" : ""} ${activeFrame?.id === frame.id ? "current" : ""}`} title={`Frame ${frame.frame_index} · ${fmtTime(frame.video_timestamp_seconds)}`} onClick={() => seekTo(frame.video_timestamp_seconds)}>
+                            <span className="mark-line" /><span className="mark-dot" />
+                            <span className="mark-label">{fmtTime(frame.video_timestamp_seconds)}</span>
+                          </button>
+                        );
+                      }) : <div className="timeline-empty">Process a replay to populate frame timestamps.</div>}
                     </div>
-                  )}
-                  {session && ["queued", "processing"].includes(session.status) && (
-                    <div className="processing-bar"><Loader2 className="spin" size={16} /> Replay processing in progress · {session.sampled_frames_count} frames indexed</div>
-                  )}
-                  {session?.status === "failed" && <div className="alert error inline-alert">{session.error_message || "Replay processing failed."}</div>}
-                </section>
-              </div>
+                  </section>
 
-              <section className="panel timeline-panel">
-                <div className="panel-heading">
-                  <div><span className="eyebrow">SOURCE TIMECODE</span><h2>Evidence timeline</h2></div>
-                  <span className="muted small">{frames.length} indexed frames · {events.length} event markers</span>
-                </div>
-                <div className="timeline-ruler">
-                  {frames.length ? frames.map((frame) => {
-                    const hasEvents = events.some((item) => item.entry_frame_index === frame.frame_index);
-                    return (
-                      <button key={frame.id} className={`timeline-mark ${hasEvents ? "event-mark" : ""} ${activeFrame?.id === frame.id ? "current" : ""}`} title={`Frame ${frame.frame_index} · ${fmtTime(frame.video_timestamp_seconds)}`} onClick={() => seekTo(frame.video_timestamp_seconds)}>
-                        <span className="mark-line" /><span className="mark-dot" />
-                        <span className="mark-label">{fmtTime(frame.video_timestamp_seconds)}</span>
+                  <section className="panel frame-search-panel">
+                    <div className="panel-heading">
+                      <div><span className="eyebrow">INDEXED FRAME RETRIEVAL</span><h2><Search size={16} /> Search by time or object</h2></div>
+                      <span className="count-pill">{frameSearchResults?.total ?? 0} matches</span>
+                    </div>
+                    <form className="frame-search-form" onSubmit={searchIndexedFrames}>
+                      <label><span>Source video time</span><input value={frameSearchTime} onChange={(e) => setFrameSearchTime(e.target.value)} placeholder="00:15 or 00:01:20" /></label>
+                      <label><span>Object label</span><input value={frameSearchObject} onChange={(e) => setFrameSearchObject(e.target.value)} placeholder="car, person, motorcycle…" /></label>
+                      <button className="button primary" type="submit" disabled={frameSearchLoading || !selectedSessionId}>
+                        {frameSearchLoading ? <Loader2 size={15} className="spin" /> : <Search size={15} />} Search frames
                       </button>
-                    );
-                  }) : <div className="timeline-empty">Process a replay to populate frame timestamps.</div>}
-                </div>
-              </section>
+                      <span className="frame-search-help">Search time as MM:SS / HH:MM:SS. Time uses video-relative seconds; point searches include a ±0.5s tolerance.</span>
+                    </form>
+                    {frameSearchResults && (
+                      <div className="frame-search-results">
+                        {frameSearchResults.items.length ? frameSearchResults.items.map((item) => (
+                          <button key={item.frame_record_id} className="frame-search-result" onClick={() => seekTo(item.video_timestamp_seconds)}>
+                            <span className="frame-search-thumbnail">{item.thumbnail_url ? <img src={apiUrl(item.thumbnail_url)} alt="" /> : <Film size={17} />}</span>
+                            <span className="frame-search-result-main">
+                              <strong>Frame {item.frame_index} · {fmtTime(item.video_timestamp_seconds)}</strong>
+                              <span>{item.matched_object_count
+                                ? item.objects.map((object) => `${object.label}${object.track_id === null ? "" : ` #${object.track_id}`}`).join(", ")
+                                : "No detected objects in this sampled frame"}</span>
+                            </span>
+                            <ArrowUpRight size={15} />
+                          </button>
+                        )) : <div className="frame-search-empty">No indexed frames matched these filters.</div>}
+                        <div className="frame-search-footer">Showing {frameSearchResults.items.length} of {frameSearchResults.total} matching sampled frames.</div>
+                      </div>
+                    )}
+                  </section>
+                </>
+              )}
 
-              <section className="panel frame-search-panel">
-                <div className="panel-heading">
-                  <div><span className="eyebrow">INDEXED FRAME RETRIEVAL</span><h2><Search size={16} /> Search by time or object</h2></div>
-                  <span className="count-pill">{frameSearchResults?.total ?? 0} matches</span>
-                </div>
-                <form className="frame-search-form" onSubmit={searchIndexedFrames}>
-                  <label>
-                    <span>Source video time</span>
-                    <input
-                      value={frameSearchTime}
-                      onChange={(e) => setFrameSearchTime(e.target.value)}
-                      placeholder="00:15 or 00:01:20"
-                    />
-                  </label>
-                  <label>
-                    <span>Object label</span>
-                    <input
-                      value={frameSearchObject}
-                      onChange={(e) => setFrameSearchObject(e.target.value)}
-                      placeholder="car, person, motorcycle…"
-                    />
-                  </label>
-                  <button className="button primary" type="submit" disabled={frameSearchLoading || !selectedSessionId}>
-                    {frameSearchLoading ? <Loader2 size={15} className="spin" /> : <Search size={15} />}
-                    Search frames
-                  </button>
-                  <span className="frame-search-help">Search time as MM:SS / HH:MM:SS. Time uses video-relative seconds; point searches include a ±0.5s tolerance.</span>
-                </form>
-                {frameSearchResults && (
-                  <div className="frame-search-results">
-                    {frameSearchResults.items.length ? frameSearchResults.items.map((item) => (
-                      <button key={item.frame_record_id} className="frame-search-result" onClick={() => seekTo(item.video_timestamp_seconds)}>
-                        <span className="frame-search-thumbnail">{item.thumbnail_url ? <img src={apiUrl(item.thumbnail_url)} alt="" /> : <Film size={17} />}</span>
-                        <span className="frame-search-result-main">
-                          <strong>Frame {item.frame_index} · {fmtTime(item.video_timestamp_seconds)}</strong>
-                          <span>{item.matched_object_count
-                            ? item.objects.map((object) => `${object.label}${object.track_id === null ? "" : ` #${object.track_id}`}`).join(", ")
-                            : "No detected objects in this sampled frame"}</span>
-                        </span>
-                        <ArrowUpRight size={15} />
-                      </button>
-                    )) : <div className="frame-search-empty">No indexed frames matched these filters.</div>}
-                    <div className="frame-search-footer">Showing {frameSearchResults.items.length} of {frameSearchResults.total} matching sampled frames.</div>
-                  </div>
-                )}
-              </section>
-
-              <div className="analysis-grid">
-                <section className="panel">
+              {reviewTab === "tracks" && (
+                <section className="panel workspace-panel">
                   <div className="panel-heading">
                     <div><span className="eyebrow">DETECTION HISTORY</span><h2>Tracked objects</h2></div>
                     <span className="count-pill">{tracks.length}</span>
@@ -795,7 +852,7 @@ export default function App() {
                       </div>
                       <div className="observation-list">
                         {selectedTrack.observations.slice(-8).map((item) => (
-                          <button key={item.frame_index} onClick={() => seekTo(item.video_timestamp_seconds)}>
+                          <button key={item.frame_index} onClick={() => { setReviewTab("overview"); seekTo(item.video_timestamp_seconds); }}>
                             <span>{fmtTime(item.video_timestamp_seconds)}</span><strong>Frame {item.frame_index}</strong><span>{item.label}</span>
                           </button>
                         ))}
@@ -803,63 +860,68 @@ export default function App() {
                     </div>
                   )}
                 </section>
+              )}
 
-                <section className="panel">
-                  <div className="panel-heading">
-                    <div><span className="eyebrow">RULE ENGINE</span><h2>Restricted zones</h2></div>
-                    <span className="count-pill">{zones.length}</span>
-                  </div>
-                  <div className="zone-editor">
-                    <div className="zone-editor-intro"><MapPin size={17} /><span>Draw a polygon on the video to define a monitored area. Coordinates are normalized to the source frame.</span></div>
-                    <div className="zone-form">
-                      <input value={zoneName} onChange={(e) => setZoneName(e.target.value)} placeholder="Zone name" aria-label="Zone name" />
-                      <select value={zoneSeverity} onChange={(e) => setZoneSeverity(e.target.value)} aria-label="Zone severity">
-                        <option value="high">High severity</option><option value="medium">Medium severity</option><option value="low">Low severity</option>
-                      </select>
+              {reviewTab === "zones" && (
+                <div className="zone-workspace">
+                  <section className="panel">
+                    <div className="panel-heading">
+                      <div><span className="eyebrow">RULE ENGINE</span><h2>Restricted-zone configuration</h2></div>
+                      <span className="count-pill">{zones.length} zones</span>
                     </div>
-                    <div className="zone-actions">
-                      <button className={`button ${drawMode ? "warning" : "secondary"}`} onClick={() => { setDrawMode((value) => !value); setZonePoints([]); }} disabled={!session || session.status === "processing" || session.status === "queued"}>
-                        <MapPin size={15} /> {drawMode ? "Cancel drawing" : "Draw zone"}
-                      </button>
-                      {drawMode && <button className="button primary" onClick={saveZone} disabled={zonePoints.length < 3}><Check size={15} /> Save polygon ({zonePoints.length})</button>}
-                      {drawMode && <button className="icon-button" title="Undo point" onClick={() => setZonePoints((points) => points.slice(0, -1))}><X size={15} /></button>}
-                    </div>
-                    {zones.length > 0 && (
-                      <>
+                    <div className="zone-editor">
+                      <div className="zone-editor-intro"><MapPin size={17} /><span>Define a polygon on the selected replay in Overview. Coordinates are normalized to the source frame, including portrait footage.</span></div>
+                      <div className="zone-form">
+                        <input value={zoneName} onChange={(e) => setZoneName(e.target.value)} placeholder="Zone name" aria-label="Zone name" />
+                        <select value={zoneSeverity} onChange={(e) => setZoneSeverity(e.target.value)} aria-label="Zone severity">
+                          <option value="high">High severity</option><option value="medium">Medium severity</option><option value="low">Low severity</option>
+                        </select>
+                      </div>
+                      <div className="zone-actions">
+                        <button className="button secondary" onClick={() => setReviewTab("overview")}><Video size={15} /> Open replay to draw</button>
+                        <button className={`button ${drawMode ? "warning" : "secondary"}`} onClick={() => { setReviewTab("overview"); setDrawMode(true); setZonePoints([]); }} disabled={!session || session.status === "processing" || session.status === "queued"}>
+                          <MapPin size={15} /> {drawMode ? "Continue drawing" : "Draw zone"}
+                        </button>
+                        <button className="button primary" onClick={saveZone} disabled={!session || zonePoints.length < 3}><Check size={15} /> Save polygon ({zonePoints.length})</button>
+                        {drawMode && <button className="icon-button" title="Undo point" onClick={() => setZonePoints((points) => points.slice(0, -1))}><X size={15} /></button>}
+                      </div>
+                      {zones.length > 0 && (
                         <div className="zone-select-row">
                           <select value={selectedZoneId} onChange={(e) => setSelectedZoneId(e.target.value)} aria-label="Select restricted zone">
                             {zones.map((zone) => <option key={zone.id} value={zone.id}>{zone.name} · {zone.severity}</option>)}
                           </select>
                           <button className="button secondary" onClick={evaluateZone} disabled={!session || session.status !== "completed"}>Evaluate replay</button>
                         </div>
-                      </>
-                    )}
-                    <div className="zone-footnote">Monitored classes: person, bicycle, car, motorcycle, bus and truck. Evaluation requires a completed replay.</div>
-                  </div>
-                </section>
-
-                <section className="panel events-panel">
-                  <div className="panel-heading">
-                    <div><span className="eyebrow">SECURITY REVIEW</span><h2>Events</h2></div>
-                    <span className="count-pill alert-count">{events.length}</span>
-                  </div>
-                  {events.length ? (
-                    <div className="data-list">
-                      {events.map((item) => (
-                        <button className="event-row" key={item.id} onClick={() => seekTo(item.entry_timestamp_seconds)}>
-                          <div className="event-severity"><AlertTriangle size={15} /></div>
-                          <div className="data-row-main">
-                            <strong>{item.event_type.replaceAll("_", " ")}</strong>
-                            <span>{item.zone_name} · Track #{item.track_id} · {item.consensus_label || item.observed_label}</span>
-                          </div>
-                          <div className="event-time"><strong>{fmtTime(item.entry_timestamp_seconds)}</strong><span>Frame {item.entry_frame_index}</span></div>
-                        </button>
-                      ))}
+                      )}
+                      <div className="zone-footnote">Monitored classes: person, bicycle, car, motorcycle, bus and truck. Evaluation requires a completed replay.</div>
                     </div>
-                  ) : <div className="empty-state compact"><Shield size={24} /><strong>No security events</strong><span>Save a restricted zone and evaluate a completed replay.</span></div>}
-                </section>
+                  </section>
 
-                <section className="panel analyst-panel">
+                  <section className="panel">
+                    <div className="panel-heading">
+                      <div><span className="eyebrow">SECURITY REVIEW</span><h2>Security events</h2></div>
+                      <span className="count-pill alert-count">{events.length}</span>
+                    </div>
+                    {events.length ? (
+                      <div className="data-list">
+                        {events.map((item) => (
+                          <button className="event-row" key={item.id} onClick={() => { setReviewTab("overview"); seekTo(item.entry_timestamp_seconds); }}>
+                            <div className="event-severity"><AlertTriangle size={15} /></div>
+                            <div className="data-row-main">
+                              <strong>{item.event_type.replaceAll("_", " ")}</strong>
+                              <span>{item.zone_name} · Track #{item.track_id} · {item.consensus_label || item.observed_label}</span>
+                            </div>
+                            <div className="event-time"><strong>{fmtTime(item.entry_timestamp_seconds)}</strong><span>Frame {item.entry_frame_index}</span></div>
+                          </button>
+                        ))}
+                      </div>
+                    ) : <div className="empty-state compact"><Shield size={24} /><strong>No security events</strong><span>Save a restricted zone and evaluate a completed replay.</span></div>}
+                  </section>
+                </div>
+              )}
+
+              {reviewTab === "analyst" && (
+                <section className="panel analyst-panel workspace-panel">
                   <div className="panel-heading">
                     <div><span className="eyebrow">NATURAL LANGUAGE INVESTIGATION</span><h2><Bot size={18} /> AI analyst</h2></div>
                     <span className="ai-chip">GEMINI TOOL AGENT</span>
@@ -898,7 +960,7 @@ export default function App() {
                   </form>
                   <div className="chat-scope">{selectedSessionId ? `Scope: session ${selectedSessionId.slice(0, 8)} · read-only investigation` : "Scope: all indexed sessions · read-only investigation"}</div>
                 </section>
-              </div>
+              )}
             </>
           ) : (
             <section className="panel logs-panel">
@@ -940,6 +1002,23 @@ export default function App() {
           </footer>
         </main>
       </div>
+      {videoToDelete && (
+        <div className="modal-backdrop" role="presentation">
+          <section className="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="delete-video-title">
+            <div className="confirm-icon"><Trash2 size={20} /></div>
+            <div className="eyebrow">PERMANENT ACTION</div>
+            <h2 id="delete-video-title">Delete this video?</h2>
+            <p><strong>{videoToDelete.original_filename}</strong> and all associated replay sessions, sampled frames, object tracks, restricted zones and security events will be deleted. Audit history will be retained.</p>
+            <div className="confirm-actions">
+              <button className="button secondary" onClick={() => setVideoToDelete(null)} disabled={Boolean(deletingVideoId)}>Cancel</button>
+              <button className="button danger" onClick={confirmDeleteVideo} disabled={Boolean(deletingVideoId)}>
+                {deletingVideoId ? <Loader2 size={15} className="spin" /> : <Trash2 size={15} />}
+                {deletingVideoId ? "Deleting…" : "Delete video"}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   );
 }
