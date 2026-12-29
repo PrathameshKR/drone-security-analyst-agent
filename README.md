@@ -87,14 +87,16 @@ Track retention is bounded by both missed sampled frames and elapsed source-vide
 
 ### Restricted-zone intrusion events
 
-Restricted zones are defined as polygons with normalized coordinates in the source frame (`x` and `y` between 0 and 1). They are attached to a surveillance session and can be created after replay processing. The evaluator scans stored detections retrospectively, computes each tracked object's bounding-box center, and emits an event on an outside-to-inside transition.
+Restricted zones are defined as polygons with normalized coordinates in the source frame (`x` and `y` between 0 and 1). They are saved against the source video before analysis, then copied into each new surveillance session. This lets an operator draw and save the polygon first, then click **Analyze** without losing the zone.
 
-- `POST /api/v1/sessions/{session_id}/zones` creates a zone.
-- `GET /api/v1/sessions/{session_id}/zones` lists the session zones.
-- `POST /api/v1/sessions/{session_id}/zones/{zone_id}/evaluate` evaluates a completed session.
-- `GET /api/v1/sessions/{session_id}/events` lists generated security events.
+- `POST /api/v1/videos/{video_id}/zones` saves a reusable polygon template for that source video.
+- `GET /api/v1/videos/{video_id}/zones` lists saved video polygons; `DELETE /api/v1/videos/{video_id}/zones/{zone_id}` removes a template.
+- `POST /api/v1/sessions/{session_id}/zones` creates a zone directly on an existing session; `GET /api/v1/sessions/{session_id}/zones` lists the session's copied zones.
+- During replay processing, every sampled frame is checked against enabled polygons. The evaluator computes tracked-object bounding-box centers and emits an alert on an outside-to-inside transition.
+- New events are committed as frames are processed, so `GET /api/v1/sessions/{session_id}/events` can return alerts while the analysis is still running. The dashboard polls this endpoint during processing and displays each new alert.
+- `POST /api/v1/sessions/{session_id}/zones/{zone_id}/evaluate` remains available to evaluate a completed or older session retrospectively.
 
-Missing detections do not imply that an object exited a zone. Repeated evaluation is idempotent for the same zone, track and entry frame. The rule is deterministic and CPU-only; it does not infer intent or identify people.
+The live rule is deterministic and CPU-only. A missing detection does not imply that an object exited; the last known zone state is retained until that track is observed again. An object that remains inside generates one entry alert; a later observed exit and re-entry can generate another. The rule does not infer intent or identify people. Live alerts require the YOLO detector to be configured; without detections, polygons remain saved but no object-entry alerts can be raised.
 
 ### Gemini surveillance analyst
 
@@ -224,6 +226,9 @@ All video and session endpoints are under `/api/v1`.
 | GET | `/videos/{video_id}` | Get video metadata |
 | DELETE | `/videos/{video_id}` | Delete a video and all derived replay data; blocked during active processing |
 | GET | `/videos/{video_id}/file` | Stream the stored video |
+| POST | `/videos/{video_id}/zones` | Save a reusable restricted polygon before analysis |
+| GET | `/videos/{video_id}/zones` | List saved source-video polygons |
+| DELETE | `/videos/{video_id}/zones/{zone_id}` | Delete a saved source-video polygon |
 | POST | `/videos/{video_id}/sessions` | Create a surveillance session |
 | GET | `/videos/{video_id}/sessions` | List a video's sessions |
 | GET | `/sessions/{session_id}` | Get session status and counters |
@@ -245,11 +250,12 @@ All video and session endpoints are under `/api/v1`.
 ## Session workflow
 
 1. Upload a video with `POST /api/v1/videos`.
-2. Choose **Analyze** in the UI. Optionally enable simulated telemetry and configure the generated flight path. The UI creates a session and immediately starts processing.
-3. Alternatively, create a session with `POST /api/v1/videos/{video_id}/sessions` and start it with `POST /api/v1/sessions/{session_id}/process`.
-4. Poll `GET /api/v1/sessions/{session_id}` until `completed` or `failed`.
-5. Retrieve the automatically generated one-line summary with `GET /api/v1/sessions/{session_id}/summary`.
-6. Retrieve indexed frames with `GET /api/v1/sessions/{session_id}/frames`.
+2. (Optional) Open **Restricted zones**, draw a polygon on the selected video, and save it. The polygon is retained against the source video.
+3. Choose **Analyze** in the UI. Optionally enable simulated telemetry and configure the generated flight path. The UI creates a session, copies saved video polygons into it, and immediately starts processing.
+4. Alternatively, create a session with `POST /api/v1/videos/{video_id}/sessions` and start it with `POST /api/v1/sessions/{session_id}/process`.
+5. Poll `GET /api/v1/sessions/{session_id}` until `completed` or `failed`.
+6. Retrieve the automatically generated one-line summary with `GET /api/v1/sessions/{session_id}/summary`.
+7. Retrieve indexed frames with `GET /api/v1/sessions/{session_id}/frames`.
 
 When `MODEL_PATH` is empty, the replay still indexes frames and creates thumbnails, but detections remain empty. When the model is configured, each sampled frame is passed through the detector and tracker, and its detection records are stored with that session.
 
