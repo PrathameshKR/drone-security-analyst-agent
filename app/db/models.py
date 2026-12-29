@@ -68,6 +68,30 @@ class SurveillanceSession(Base):
     )
 
 
+class VideoRestrictedZone(Base):
+    """Reusable polygon template attached to a source video before analysis."""
+
+    __tablename__ = "video_restricted_zones"
+    __table_args__ = (
+        Index("ix_video_restricted_zones_video_created", "video_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    video_id: Mapped[str] = mapped_column(
+        ForeignKey("video_assets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    polygon_json: Mapped[str] = mapped_column(Text, nullable=False)
+    monitored_class_ids_json: Mapped[str] = mapped_column(
+        Text, default="[0, 1, 2, 3, 5, 7]", nullable=False
+    )
+    severity: Mapped[str] = mapped_column(String(16), default="high", nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
+
+
 class VideoAnalysisSummary(Base):
     """One concise Gemini-generated scene summary for a completed replay session."""
 
