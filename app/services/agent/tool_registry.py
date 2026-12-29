@@ -1,0 +1,528 @@
+import json
+import logging
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, Callable, Literal
+
+from pydantic import BaseModel, Field, ValidationError
+from sqlalchemy import desc, func, select
+from sqlalchemy.orm import Session
+
+from app.core.config import settings
+from app.core.observability import log_event
+from app.db.models import (
+    AuditLog,
+    FrameRecord,
+    RestrictedZone,
+    SecurityEvent,
+    SurveillanceSession,
+    VideoAsset,
+)
+from app.services.tracking.history import aggregate_track_histories
+
+
+class EmptyArgs(BaseModel):
+    pass
+
+
+class SearchSessionsArgs(BaseModel):
+    status: Literal["created", "queued", "processing", "completed", "failed"] | None = None
+    video_id: str | None = Field(default=None, max_length=36)
+    created_after: datetime | None = None
+    created_before: datetime | None = None
+    limit: int = Field(default=20, ge=1, le=100)
+
+
+class SearchEventsArgs(BaseModel):
+    session_id: str | None = Field(default=None, max_length=36)
+    event_type: str | None = Field(default=None, max_length=48)
+    severity: Literal["low", "medium", "high"] | None = None
+    track_id: int | None = Field(default=None, ge=1)
+    min_video_timestamp_seconds: float | None = Field(default=None, ge=0)
+    max_video_timestamp_seconds: float | None = Field(default=None, ge=0)
+    limit: int = Field(default=20, ge=1, le=100)
+
+
+class SearchTracksArgs(BaseModel):
+    session_id: str = Field(min_length=1, max_length=36)
+    label: str | None = Field(default=None, max_length=80)
+    min_observations: int = Field(default=1, ge=1, le=10000)
+    limit: int = Field(default=50, ge=1, le=100)
+
+
+class GetTrackHistoryArgs(BaseModel):
+    session_id: str = Field(min_length=1, max_length=36)
+    track_id: int = Field(ge=1)
+    observations_limit: int = Field(default=200, ge=1, le=1000)
+
+
+class GetFrameEvidenceArgs(BaseModel):
+    session_id: str = Field(min_length=1, max_length=36)
+    frame_index: int = Field(ge=0)
+
+
+class GetVideoTimelineArgs(BaseModel):
+    session_id: str = Field(min_length=1, max_length=36)
+    frames_limit: int = Field(default=200, ge=1, le=300)
+
+
+class GetZoneConfigurationArgs(BaseModel):
+    session_id: str = Field(min_length=1, max_length=36)
+
+
+@dataclass
+class ToolCallBudget:
+    """Per-investigation cap shared across all Gemini tool calls."""
+
+    max_calls: int = 6
+    calls_used: int = 0
+
+    def consume(self) -> bool:
+        if self.calls_used >= self.max_calls:
+            return False
+        self.calls_used += 1
+        return True
+
+
+@dataclass(frozen=True)
+class ToolSpec:
+    name: str
+    description: str
+    args_model: type[BaseModel]
+    handler: Callable[[Session, BaseModel], dict[str, Any]]
+    read_only: bool = True
+    requires_confirmation: bool = False
+
+    def declaration(self) -> dict[str, Any]:
+        schema = self.args_model.model_json_schema()
+        # Function-calling providers need the object schema, not Pydantic metadata.
+        schema.pop("title", None)
+        schema.pop("$schema", None)
+        return {
+            "name": self.name,
+            "description": self.description,
+            "parameters": schema,
+        }
+
+
+def _session_or_error(db: Session, session_id: str) -> SurveillanceSession:
+    session = db.get(SurveillanceSession, session_id)
+    if session is None:
+        raise ValueError(f"Surveillance session '{session_id}' was not found")
+    return session
+
+
+def _decode_json(value: str | None, fallback: Any) -> Any:
+    try:
+        return json.loads(value or "")
+    except (TypeError, json.JSONDecodeError):
+        return fallback
+
+
+def _get_system_status(db: Session, _: BaseModel) -> dict[str, Any]:
+    return {
+        "service": settings.app_name,
+        "environment": settings.app_env,
+        "database_backend": db.get_bind().dialect.name,
+        "model_configured": bool(settings.model_path),
+        "gemini_configured": bool(settings.gemini_api_key),
+        "counts": {
+            "videos": db.scalar(select(func.count()).select_from(VideoAsset)) or 0,
+            "sessions": db.scalar(select(func.count()).select_from(SurveillanceSession)) or 0,
+            "security_events": db.scalar(select(func.count()).select_from(SecurityEvent)) or 0,
+            "audit_records": db.scalar(select(func.count()).select_from(AuditLog)) or 0,
+        },
+    }
+
+
+def _search_sessions(db: Session, args: BaseModel) -> dict[str, Any]:
+    params = SearchSessionsArgs.model_validate(args)
+    statement = (
+        select(SurveillanceSession, VideoAsset.original_filename)
+        .join(VideoAsset, SurveillanceSession.video_id == VideoAsset.id)
+        .order_by(desc(SurveillanceSession.created_at))
+        .limit(params.limit)
+    )
+    if params.status:
+        statement = statement.where(SurveillanceSession.status == params.status)
+    if params.video_id:
+        statement = statement.where(SurveillanceSession.video_id == params.video_id)
+    if params.created_after:
+        statement = statement.where(SurveillanceSession.created_at >= params.created_after)
+    if params.created_before:
+        statement = statement.where(SurveillanceSession.created_at <= params.created_before)
+
+    rows = db.execute(statement).all()
+    return {
+        "count": len(rows),
+        "sessions": [
+            {
+                "session_id": session.id,
+                "video_id": session.video_id,
+                "video_filename": filename,
+                "status": session.status,
+                "sampled_frames_count": session.sampled_frames_count,
+                "detections_count": session.detections_count,
+                "detector_enabled": session.detector_enabled,
+                "created_at": session.created_at.isoformat(),
+                "started_at": session.started_at.isoformat() if session.started_at else None,
+                "completed_at": session.completed_at.isoformat() if session.completed_at else None,
+            }
+            for session, filename in rows
+        ],
+    }
+
+
+def _search_events(db: Session, args: BaseModel) -> dict[str, Any]:
+    params = SearchEventsArgs.model_validate(args)
+    statement = (
+        select(SecurityEvent, RestrictedZone.name)
+        .join(RestrictedZone, SecurityEvent.zone_id == RestrictedZone.id)
+        .order_by(desc(SecurityEvent.entry_timestamp_seconds))
+        .limit(params.limit)
+    )
+    if params.session_id:
+        statement = statement.where(SecurityEvent.session_id == params.session_id)
+    if params.event_type:
+        statement = statement.where(SecurityEvent.event_type == params.event_type)
+    if params.severity:
+        statement = statement.where(SecurityEvent.severity == params.severity)
+    if params.track_id is not None:
+        statement = statement.where(SecurityEvent.track_id == params.track_id)
+    if params.min_video_timestamp_seconds is not None:
+        statement = statement.where(
+            SecurityEvent.entry_timestamp_seconds >= params.min_video_timestamp_seconds
+        )
+    if params.max_video_timestamp_seconds is not None:
+        statement = statement.where(
+            SecurityEvent.entry_timestamp_seconds <= params.max_video_timestamp_seconds
+        )
+
+    rows = db.execute(statement).all()
+    return {
+        "count": len(rows),
+        "events": [
+            {
+                "event_id": event.id,
+                "event_type": event.event_type,
+                "severity": event.severity,
+                "session_id": event.session_id,
+                "zone_id": event.zone_id,
+                "zone_name": zone_name,
+                "track_id": event.track_id,
+                "entry_frame_index": event.entry_frame_index,
+                "video_timestamp_seconds": event.entry_timestamp_seconds,
+                "observed_label": event.observed_label,
+                "consensus_label": event.consensus_label,
+                "confidence": event.confidence,
+                "evidence_url": (
+                    f"/api/v1/sessions/{event.session_id}/frames/"
+                    f"{event.entry_frame_index}/thumbnail"
+                ),
+            }
+            for event, zone_name in rows
+        ],
+    }
+
+
+def _load_histories(db: Session, session_id: str) -> list[dict[str, Any]]:
+    _session_or_error(db, session_id)
+    records = db.scalars(
+        select(FrameRecord)
+        .where(FrameRecord.session_id == session_id)
+        .order_by(FrameRecord.video_timestamp_seconds)
+    ).all()
+    return aggregate_track_histories(records)
+
+
+def _search_tracks(db: Session, args: BaseModel) -> dict[str, Any]:
+    params = SearchTracksArgs.model_validate(args)
+    tracks = _load_histories(db, params.session_id)
+    label_filter = params.label.casefold() if params.label else None
+    matches = []
+    for track in tracks:
+        if track["observation_count"] < params.min_observations:
+            continue
+        labels = set(track["raw_class_counts"])
+        if track.get("consensus_label"):
+            labels.add(track["consensus_label"])
+        if label_filter and not any(label_filter in label.casefold() for label in labels):
+            continue
+        matches.append({
+            key: value for key, value in track.items() if key != "observations"
+        })
+    return {"count": len(matches[:params.limit]), "tracks": matches[:params.limit]}
+
+
+def _get_track_history(db: Session, args: BaseModel) -> dict[str, Any]:
+    params = GetTrackHistoryArgs.model_validate(args)
+    tracks = _load_histories(db, params.session_id)
+    for track in tracks:
+        if track["track_id"] == params.track_id:
+            observations = track["observations"]
+            return {
+                **{key: value for key, value in track.items() if key != "observations"},
+                "observations_total": len(observations),
+                "observations": observations[-params.observations_limit:],
+                "observations_truncated": len(observations) > params.observations_limit,
+            }
+    raise ValueError(
+        f"Track '{params.track_id}' was not found in session '{params.session_id}'"
+    )
+
+
+def _get_frame_evidence(db: Session, args: BaseModel) -> dict[str, Any]:
+    params = GetFrameEvidenceArgs.model_validate(args)
+    _session_or_error(db, params.session_id)
+    record = db.scalar(
+        select(FrameRecord).where(
+            FrameRecord.session_id == params.session_id,
+            FrameRecord.frame_index == params.frame_index,
+        )
+    )
+    if record is None:
+        raise ValueError(
+            f"Frame '{params.frame_index}' was not found in session '{params.session_id}'"
+        )
+    detections = _decode_json(record.detections_json, [])
+    return {
+        "session_id": params.session_id,
+        "frame_index": record.frame_index,
+        "video_timestamp_seconds": record.video_timestamp_seconds,
+        "detection_count": len(detections) if isinstance(detections, list) else 0,
+        "detections": detections if isinstance(detections, list) else [],
+        "thumbnail_url": (
+            f"/api/v1/sessions/{params.session_id}/frames/"
+            f"{record.frame_index}/thumbnail"
+            if record.thumbnail_relative_path
+            else None
+        ),
+    }
+
+
+def _get_video_timeline(db: Session, args: BaseModel) -> dict[str, Any]:
+    params = GetVideoTimelineArgs.model_validate(args)
+    session = _session_or_error(db, params.session_id)
+    frames = db.scalars(
+        select(FrameRecord)
+        .where(FrameRecord.session_id == params.session_id)
+        .order_by(FrameRecord.video_timestamp_seconds)
+        .limit(params.frames_limit)
+    ).all()
+    events = db.scalars(
+        select(SecurityEvent)
+        .where(SecurityEvent.session_id == params.session_id)
+        .order_by(SecurityEvent.entry_timestamp_seconds)
+        .limit(300)
+    ).all()
+    return {
+        "session_id": session.id,
+        "status": session.status,
+        "sample_interval_seconds": session.sample_interval_seconds,
+        "sampled_frames_count": session.sampled_frames_count,
+        "frames_returned": len(frames),
+        "frames": [
+            {
+                "frame_index": frame.frame_index,
+                "video_timestamp_seconds": frame.video_timestamp_seconds,
+                "detection_count": len(_decode_json(frame.detections_json, [])),
+                "thumbnail_url": (
+                    f"/api/v1/sessions/{session.id}/frames/"
+                    f"{frame.frame_index}/thumbnail"
+                    if frame.thumbnail_relative_path
+                    else None
+                ),
+            }
+            for frame in frames
+        ],
+        "events": [
+            {
+                "event_id": event.id,
+                "track_id": event.track_id,
+                "event_type": event.event_type,
+                "severity": event.severity,
+                "frame_index": event.entry_frame_index,
+                "video_timestamp_seconds": event.entry_timestamp_seconds,
+            }
+            for event in events
+        ],
+    }
+
+
+def _get_zone_configuration(db: Session, args: BaseModel) -> dict[str, Any]:
+    params = GetZoneConfigurationArgs.model_validate(args)
+    _session_or_error(db, params.session_id)
+    zones = db.scalars(
+        select(RestrictedZone)
+        .where(RestrictedZone.session_id == params.session_id)
+        .order_by(RestrictedZone.created_at)
+    ).all()
+    return {
+        "session_id": params.session_id,
+        "count": len(zones),
+        "zones": [
+            {
+                "zone_id": zone.id,
+                "name": zone.name,
+                "polygon": _decode_json(zone.polygon_json, []),
+                "monitored_class_ids": _decode_json(zone.monitored_class_ids_json, []),
+                "severity": zone.severity,
+                "enabled": zone.enabled,
+            }
+            for zone in zones
+        ],
+    }
+
+
+class AgentToolRegistry:
+    """Allowlisted, schema-validated tools for evidence-grounded investigations."""
+
+    def __init__(self) -> None:
+        self._tools = {
+            "get_system_status": ToolSpec(
+                "get_system_status",
+                "Return service configuration and aggregate database counts.",
+                EmptyArgs,
+                _get_system_status,
+            ),
+            "search_sessions": ToolSpec(
+                "search_sessions",
+                "Find surveillance sessions by state, source video, or creation time.",
+                SearchSessionsArgs,
+                _search_sessions,
+            ),
+            "search_events": ToolSpec(
+                "search_events",
+                "Find recorded security events and return frame-level evidence anchors.",
+                SearchEventsArgs,
+                _search_events,
+            ),
+            "search_tracks": ToolSpec(
+                "search_tracks",
+                "Find tracked objects in a session by label and minimum observation count.",
+                SearchTracksArgs,
+                _search_tracks,
+            ),
+            "get_track_history": ToolSpec(
+                "get_track_history",
+                "Retrieve chronological observations for one tracked object.",
+                GetTrackHistoryArgs,
+                _get_track_history,
+            ),
+            "get_frame_evidence": ToolSpec(
+                "get_frame_evidence",
+                "Retrieve detections and the evidence thumbnail for one sampled frame.",
+                GetFrameEvidenceArgs,
+                _get_frame_evidence,
+            ),
+            "get_video_timeline": ToolSpec(
+                "get_video_timeline",
+                "Return sampled frame timestamps and security-event markers for a session.",
+                GetVideoTimelineArgs,
+                _get_video_timeline,
+            ),
+            "get_zone_configuration": ToolSpec(
+                "get_zone_configuration",
+                "Return configured restricted-zone polygons and monitored object classes.",
+                GetZoneConfigurationArgs,
+                _get_zone_configuration,
+            ),
+        }
+
+    @property
+    def max_tool_calls_per_investigation(self) -> int:
+        return 6
+
+    def list_declarations(self) -> list[dict[str, Any]]:
+        return [tool.declaration() for tool in self._tools.values()]
+
+    def describe_tools(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "name": tool.name,
+                "description": tool.description,
+                "read_only": tool.read_only,
+                "requires_confirmation": tool.requires_confirmation,
+            }
+            for tool in self._tools.values()
+        ]
+
+    def execute(
+        self,
+        db: Session,
+        tool_name: str,
+        arguments: dict[str, Any] | None,
+        *,
+        budget: ToolCallBudget,
+    ) -> dict[str, Any]:
+        if not budget.consume():
+            log_event(
+                "agent.tool.budget_exhausted",
+                "Agent tool-call budget exhausted",
+                level=logging.WARNING,
+                tool_name=tool_name,
+                max_calls=budget.max_calls,
+            )
+            return {
+                "ok": False,
+                "tool_name": tool_name,
+                "error": "tool_call_budget_exhausted",
+                "message": f"Maximum of {budget.max_calls} tool calls reached",
+            }
+
+        tool = self._tools.get(tool_name)
+        if tool is None:
+            return {
+                "ok": False,
+                "tool_name": tool_name,
+                "error": "unknown_tool",
+                "message": "The requested tool is not registered",
+            }
+
+        try:
+            validated_args = tool.args_model.model_validate(arguments or {})
+        except ValidationError as exc:
+            return {
+                "ok": False,
+                "tool_name": tool_name,
+                "error": "invalid_arguments",
+                "details": [
+                    {"path": ".".join(str(part) for part in item["loc"]), "message": item["msg"]}
+                    for item in exc.errors()
+                ],
+            }
+
+        try:
+            result = tool.handler(db, validated_args)
+            log_event(
+                "agent.tool.completed",
+                "Agent tool executed",
+                tool_name=tool_name,
+                read_only=tool.read_only,
+                calls_used=budget.calls_used,
+            )
+            return {"ok": True, "tool_name": tool_name, "result": result}
+        except ValueError as exc:
+            return {
+                "ok": False,
+                "tool_name": tool_name,
+                "error": "not_found_or_invalid_state",
+                "message": str(exc),
+            }
+        except Exception as exc:
+            log_event(
+                "agent.tool.failed",
+                "Agent tool execution failed",
+                level=logging.ERROR,
+                tool_name=tool_name,
+                error_type=type(exc).__name__,
+            )
+            return {
+                "ok": False,
+                "tool_name": tool_name,
+                "error": "tool_execution_failed",
+                "message": "The tool could not complete the requested lookup",
+            }
+
+
+tool_registry = AgentToolRegistry()
