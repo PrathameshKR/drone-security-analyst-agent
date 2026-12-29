@@ -392,16 +392,6 @@ export default function App() {
     }
   }, [selectedVideo, activeFrame, zones, zonePoints, currentTime]);
 
-  const refreshAll = async () => {
-    setError(""); setNotice("");
-    try {
-      await loadVideos();
-      if (selectedVideoId) await loadSessions(selectedVideoId);
-      if (selectedSessionId) await loadSessionData(selectedSessionId);
-      setNotice("Review data refreshed.");
-    } catch (err) { setError((err as Error).message); }
-  };
-
   const onUpload = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.currentTarget.files?.[0];
     if (!file) return;
@@ -693,15 +683,7 @@ export default function App() {
             <div className="brand-subtitle">DRONE SECURITY ANALYST</div>
           </div>
         </div>
-        <div className="topbar-center">
-          <span className="live-dot" /> SURVEILLANCE REPLAY
-          <span className="topbar-divider" />
-          <span className="muted">CPU ANALYSIS NODE</span>
-        </div>
-        <div className="topbar-actions">
-          <span className="env-chip">LOCAL / API</span>
-          <button className="icon-button" onClick={refreshAll} title="Refresh data"><RefreshCw size={16} /></button>
-        </div>
+        <h1 className="topbar-title">Drone Security Analysis</h1>
       </header>
 
       <div className="workspace">
