@@ -145,7 +145,7 @@ cp .env.example .env
 uvicorn app.main:app --reload
 ```
 
-Open http://127.0.0.1:8000/docs for interactive API documentation.
+Open http://127.0.0.1:8000/docs for interactive API documentation. Use `GET /api/v1/system/readiness` to verify that the API process can also reach its database.
 
 ## Run the review UI locally
 
