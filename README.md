@@ -54,7 +54,8 @@ The simulator creates a deterministic great-circle coordinate path from the conf
 - `GET /api/v1/sessions/{session_id}/telemetry` returns the ordered time-series and supports `start_seconds`, `end_seconds` and `limit`.
 - The sample interval is configurable from 1 to 60 seconds, 1 second by default, and the simulator caps each session at 10,000 samples.
 - The replay player displays the nearest timestamp-matched telemetry sample, including the named checkpoint, as the video is scrubbed.
-- Frame evidence returned by the Gemini `get_frame_evidence` tool includes the nearest telemetry context for that frame. Security-event records and the `search_events` tool likewise include nearest time-matched telemetry context, so the analyst can describe detections and alerts with the scenario location.
+- Frame evidence returned by the Gemini `get_frame_evidence` tool includes the nearest telemetry context for that frame. The `search_frames` and `get_video_timeline` tools include the same context per matched frame. Security-event API responses, audit records and the `search_events` tool likewise include nearest time-matched telemetry context, so the analyst can describe detections and alerts with the scenario location.
+- The analyst UI includes a suggested **Activity by property location** prompt to investigate detections and security alerts grouped by the simulated checkpoint sequence.
 - The Gemini agent has a read-only `get_telemetry` tool for point-in-time and time-range queries. It must distinguish synthetic checkpoint labels and coordinates from real aircraft GPS or actual map/geofence observations.
 - The simulator does not connect to a real aircraft, derive actual location from video, or establish a real flight path. Real telemetry ingestion and geospatial landmark matching remain future integrations.
 
