@@ -758,14 +758,7 @@ export default function App() {
                       : "Investigate stored surveillance evidence using natural language."
               }</p>
             </div>
-            {tab === "review" && (
-              <div className="heading-actions">
-                <button className="button secondary" onClick={() => uploadRef.current?.click()} disabled={uploading}>
-                  {uploading ? <Loader2 className="spin" size={16} /> : <Upload size={16} />} Upload video
-                </button>
-                <input ref={uploadRef} type="file" accept="video/mp4,video/quicktime,video/x-msvideo,video/x-matroska,video/webm" onChange={onUpload} hidden />
-              </div>
-            )}
+
           </div>
 
           {error && <div className="alert error"><AlertTriangle size={16} /> {error}<button onClick={() => setError("")}><X size={15} /></button></div>}
@@ -926,6 +919,12 @@ export default function App() {
                       {session?.status === "failed" && <div className="alert error inline-alert">{session.error_message || "Replay processing failed."}</div>}
                     </section>
                     <div className="overview-side-column">
+                      <div className="library-upload-row">
+                        <button className="button secondary" onClick={() => uploadRef.current?.click()} disabled={uploading}>
+                          {uploading ? <Loader2 className="spin" size={16} /> : <Upload size={16} />} Upload video
+                        </button>
+                        <input ref={uploadRef} type="file" accept="video/mp4,video/quicktime,video/x-msvideo,video/x-matroska,video/webm" onChange={onUpload} hidden />
+                      </div>
                       <section className="panel video-library">
                       <div className="panel-heading">
                         <div><span className="eyebrow">SOURCE ASSETS</span><h2>Video library</h2></div>
