@@ -19,6 +19,7 @@ class FrameSearchItem(BaseModel):
     video_timestamp_seconds: float
     thumbnail_url: str | None
     matched_object_count: int
+    telemetry_context: dict | None = None
     objects: list[FrameObjectEvidence]
 
 
