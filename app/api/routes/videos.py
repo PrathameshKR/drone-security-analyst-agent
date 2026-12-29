@@ -301,6 +301,10 @@ def delete_video(
     frame_directories = [media_root() / "frames" / session_id for session_id in session_ids]
 
     try:
+        # Remove source-video zone templates even when no replay sessions exist.
+        db.execute(
+            delete(VideoRestrictedZone).where(VideoRestrictedZone.video_id == video_id)
+        )
         if session_ids:
             # Keep audit records, but detach them before removing their session FK.
             db.execute(
