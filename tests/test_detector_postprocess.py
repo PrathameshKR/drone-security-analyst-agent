@@ -32,7 +32,7 @@ def test_decodes_channel_first_output_to_original_coordinates():
 
     assert len(detections) == 1
     assert detections[0].label == "car"
-    assert detections[0].confidence == 0.91
+    assert np.isclose(detections[0].confidence, 0.91, atol=1e-6)
     assert (detections[0].x1, detections[0].y1) == (110.0, 30.0)
     assert (detections[0].x2, detections[0].y2) == (210.0, 130.0)
 
@@ -67,4 +67,4 @@ def test_same_class_overlapping_boxes_are_suppressed():
     )
 
     assert len(detections) == 1
-    assert detections[0].confidence == 0.95
+    assert np.isclose(detections[0].confidence, 0.95, atol=1e-6)
