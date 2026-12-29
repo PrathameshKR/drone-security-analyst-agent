@@ -6,6 +6,7 @@ from app.services.detection.base import DetectionResult
 @dataclass
 class _Track:
     track_id: int
+    class_id: int
     bbox: tuple[float, float, float, float]
     missed_frames: int = 0
 
@@ -23,7 +24,12 @@ def _iou(a: tuple[float, float, float, float], b: tuple[float, float, float, flo
 
 
 class IoUTracker:
-    """Greedy IoU tracker baseline; it is not appearance-based re-identification."""
+    """Greedy class-aware IoU tracker; not appearance-based re-identification.
+
+    A track can only be matched with a detection having the same class ID.
+    This prevents IDs from switching between categories (for example,
+    person -> motorcycle) when bounding boxes overlap.
+    """
 
     def __init__(self, iou_threshold: float = 0.3, max_age: int = 2) -> None:
         if not 0.0 <= iou_threshold <= 1.0:
@@ -40,6 +46,10 @@ class IoUTracker:
         for det_index, detection in enumerate(detections):
             box = (detection.x1, detection.y1, detection.x2, detection.y2)
             for track_id, track in self._tracks.items():
+                # Class gating is essential: geometry alone cannot establish
+                # that detections from different semantic classes are the same object.
+                if track.class_id != detection.class_id:
+                    continue
                 overlap = _iou(box, track.bbox)
                 if overlap >= self.iou_threshold:
                     candidates.append((overlap, det_index, track_id))
@@ -67,7 +77,12 @@ class IoUTracker:
                 track_id = self._next_id
                 self._next_id += 1
             bbox = (detection.x1, detection.y1, detection.x2, detection.y2)
-            self._tracks[track_id] = _Track(track_id, bbox)
+            self._tracks[track_id] = _Track(
+                track_id=track_id,
+                class_id=detection.class_id,
+                bbox=bbox,
+                missed_frames=0,
+            )
             output.append(replace(detection, track_id=track_id))
         return output
 

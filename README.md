@@ -7,7 +7,7 @@ A CPU-first, tool-using AI agent for analysing prerecorded drone surveillance vi
 - **API:** FastAPI
 - **Video processing:** OpenCV; sample at 1 frame per second using video-relative timestamps
 - **Detection:** YOLO11n exported to ONNX, executed with OpenCV DNN on CPU
-- **Tracking:** lightweight IoU tracker baseline; replaceable by ByteTrack
+- **Tracking:** class-aware, lightweight IoU tracker baseline; replaceable by ByteTrack
 - **Agent:** Gemini API for instruction parsing, tool selection, evidence interpretation, and investigation Q&A
 - **Persistence:** SQLite locally; PostgreSQL when `DATABASE_URL` is configured
 - **Media:** local media directory in development; persistent disk or object storage in deployment
@@ -32,6 +32,10 @@ The initial model baseline is **YOLO11n (nano), COCO pretrained**, exported as a
 The detector adapter expects raw YOLO11 detection output with box coordinates and class scores, conventionally `[1, 84, 8400]` for the 80-class COCO model. It applies class-aware non-maximum suppression so overlapping detections from different classes do not suppress one another.
 
 The pretrained COCO model is a general-purpose baseline, not an aerial/drone-specialist detector. We must evaluate it on representative drone frames and later fine-tune or replace it if small/distant targets are missed.
+
+### Tracking
+
+The initial tracker is a lightweight greedy IoU tracker with **class gating**: a track can only match a new detection of the same class. This prevents the same track ID from changing categories due only to overlapping boxes. It is not an appearance-based identity tracker; IDs can still fragment when objects move significantly between 1 FPS samples or when detections are missed.
 
 ## Export the model (one-time setup)
 
