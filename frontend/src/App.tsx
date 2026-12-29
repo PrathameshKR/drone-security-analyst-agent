@@ -255,7 +255,12 @@ export default function App() {
   const loadVideoZones = useCallback(async (videoId: string) => {
     const result = await api<VideoRestrictedZone[]>(`/api/v1/videos/${videoId}/zones`);
     setVideoZones(result);
-  }, []);
+    if (!selectedSessionId && result.length) {
+      setSelectedZoneId((current) =>
+        result.some((zone) => zone.id === current) ? current : result[0].id
+      );
+    }
+  }, [selectedSessionId]);
 
   const loadSessions = useCallback(async (videoId: string) => {
     const result = await api<SurveillanceSession[]>(`/api/v1/videos/${videoId}/sessions`);
@@ -625,8 +630,13 @@ export default function App() {
       );
       setVideoZones((current) => [...current, template]);
       setSelectedZoneId(template.id);
+      setZonePoints([]);
+      setDrawMode(false);
 
-      if (session) {
+      const attachToCurrentSession = Boolean(
+        session && ["created", "completed"].includes(session.status),
+      );
+      if (attachToCurrentSession && session) {
         const attached = await api<RestrictedZone>(`/api/v1/sessions/${session.id}/zones`, {
           method: "POST",
           body: JSON.stringify(payload),
@@ -635,10 +645,8 @@ export default function App() {
         setSelectedZoneId(attached.id);
       }
 
-      setZonePoints([]);
-      setDrawMode(false);
       setNotice(
-        session
+        attachToCurrentSession
           ? "Polygon saved to this video and attached to the current replay. New analyses will inherit it automatically."
           : "Polygon saved to this video. It will be retained and monitored automatically when you click Analyze.",
       );
