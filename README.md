@@ -303,3 +303,10 @@ Ultralytics states that its YOLO code and trained models are available under AGP
 - Every alert should link to supporting frames, timestamps and detections.
 - Bound agent tool calls and validate all tool arguments/results.
 - Do not claim functionality as complete until implemented and tested.
+
+
+## Streamlit Community Cloud demo
+
+This branch also includes a Streamlit interface at `app.py`. It embeds the existing FastAPI services and provides video upload, replay sessions, simulated telemetry, natural-language investigation, restricted-zone polygon drawing, and intrusion-alert review.
+
+For the Streamlit deployment steps, secrets, model configuration and hosting limitations, see [STREAMLIT_DEPLOYMENT.md](STREAMLIT_DEPLOYMENT.md). This demo uses the existing SQLite default and Streamlit Cloud's local filesystem, so database records and uploaded media are ephemeral. Create and save restricted zones before creating a new analysis session; the saved zones are copied into that session.
