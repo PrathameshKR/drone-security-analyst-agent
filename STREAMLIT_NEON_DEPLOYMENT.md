@@ -1,25 +1,32 @@
-# Streamlit Cloud + Neon deployment
+# Streamlit Community Cloud deployment
 
-This branch adds a Streamlit entry point and retains the existing FastAPI routes and surveillance services. Streamlit starts FastAPI on an internal loopback port and calls the existing API locally. The React/Vite frontend is not used by this deployment.
+This branch adds a Streamlit entry point and retains the existing surveillance services. Streamlit starts FastAPI on an internal loopback port and calls its routes locally. The React/Vite frontend is not used by this deployment.
+
+## Database choice: built-in SQLite
+
+No external database is required for the initial Streamlit Cloud demo. The application already defaults to SQLite at `./data/agent.db` whenever `DATABASE_URL` is not set.
+
+Do not set DATABASE_URL in Streamlit secrets. SQLite will be created automatically on startup.
+
+**Persistence warning:** Streamlit Community Cloud does not provide a durable writable disk for app data. The SQLite database may be reset when the app is restarted, rebuilt or moved to another instance. This is suitable for a temporary reviewer demo, not durable multi-user production history.
 
 ## Deploy
 
 1. Create a Streamlit Community Cloud app from this repository.
-2. Select branch: streamlit-neon-migration.
-3. Set the app file path to app.py.
+2. Select branch: `streamlit-neon-migration`.
+3. Set the app file path to `app.py`.
 4. Add the secrets below in Settings → Secrets.
 5. Deploy.
 
 ## Required secrets
 
 ```toml
-DATABASE_URL = "postgresql+psycopg://USER:PASSWORD@HOST/DBNAME?sslmode=require"
 GEMINI_API_KEY = "your-gemini-api-key"
 GEMINI_MODEL = "gemini-3.8-flash"
 APP_ENV = "production"
 ```
 
-Use the Neon connection string with SSL enabled. Keep credentials only in Streamlit secrets; never commit them.
+Do not add DATABASE_URL; leaving it unset selects SQLite. Keep secrets out of Git.
 
 ## Optional detector model
 
@@ -34,9 +41,9 @@ The app downloads the model into its ephemeral local cache at startup and verifi
 
 ## Important limitations
 
-- Neon persists metadata, detections, events, telemetry and audit rows.
-- Streamlit Community Cloud does not provide durable local media storage. Uploaded source videos and generated thumbnails may disappear after app restart or redeploy.
-- Durable video-library operation requires S3-compatible object storage (for example Cloudflare R2) and storing object keys in Neon. Neon is a database, not file storage.
+- SQLite stores metadata, detections, events, telemetry and audit rows locally in the app container. Its data is ephemeral on Streamlit Community Cloud.
+- Streamlit Community Cloud does not provide durable local media storage. Uploaded source videos and generated thumbnails can disappear after app restart or redeploy.
+- Durable database and media persistence require external managed storage. For this first iteration, we are intentionally keeping the deployment self-contained and accepting the reset risk.
 - Streamlit Community Cloud is CPU-constrained. YOLO ONNX/OpenCV CPU inference is supported in principle, but speed depends on resources and video length.
 - The API is embedded in the Streamlit process. Background replay jobs are process-local and can be interrupted by app restarts, sleeping or redeployments.
 - This is a reviewer/demo deployment path, not a high-availability production worker setup.
@@ -48,4 +55,4 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 
-Set DATABASE_URL and GEMINI_API_KEY in the environment or in .streamlit/secrets.toml.
+Set GEMINI_API_KEY in the environment or in `.streamlit/secrets.toml`. Leave DATABASE_URL unset to use SQLite.
