@@ -33,10 +33,29 @@ def test_upload_create_session_and_index_replay(tmp_path):
         assert video["frame_count"] == 6
         assert video["fps"] == 2.0
 
-        created = client.post(f"/api/v1/videos/{video['id']}/sessions")
+        created = client.post(
+            f"/api/v1/videos/{video['id']}/sessions",
+            headers={"X-Correlation-ID": "workflow-correlation-001"},
+        )
         assert created.status_code == 201, created.text
+        assert created.headers["x-correlation-id"] == "workflow-correlation-001"
         session_id = created.json()["id"]
         assert created.json()["status"] == "created"
+
+        audit = client.get(
+            "/api/v1/logs",
+            params={
+                "session_id": session_id,
+                "correlation_id": "workflow-correlation-001",
+                "action": "session.created",
+                "q": "Surveillance session created",
+            },
+        )
+        assert audit.status_code == 200, audit.text
+        audit_payload = audit.json()
+        assert audit_payload["total"] == 1
+        assert audit_payload["items"][0]["session_id"] == session_id
+        assert audit_payload["items"][0]["correlation_id"] == "workflow-correlation-001"
 
         queued = client.post(f"/api/v1/sessions/{session_id}/process")
         assert queued.status_code == 200, queued.text
@@ -47,6 +66,15 @@ def test_upload_create_session_and_index_replay(tmp_path):
         assert session["status"] == "completed"
         assert session["sampled_frames_count"] == 3
         assert session["detector_enabled"] is False
+
+        lifecycle = client.get(
+            "/api/v1/logs",
+            params={"session_id": session_id, "component": "processor"},
+        )
+        assert lifecycle.status_code == 200, lifecycle.text
+        lifecycle_actions = {item["action"] for item in lifecycle.json()["items"]}
+        assert "session.processing.started" in lifecycle_actions
+        assert "session.processing.completed" in lifecycle_actions
 
         frames_response = client.get(
             f"/api/v1/sessions/{session_id}/frames"
