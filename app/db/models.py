@@ -88,6 +88,81 @@ class FrameRecord(Base):
 
 
 
+class FrameObject(Base):
+    """One searchable object observation associated with a sampled video frame."""
+
+    __tablename__ = "frame_objects"
+    __table_args__ = (
+        UniqueConstraint(
+            "frame_record_id",
+            "detection_index",
+            name="uq_frame_object_detection_index",
+        ),
+        Index(
+            "ix_frame_objects_session_time",
+            "session_id",
+            "video_timestamp_seconds",
+        ),
+        Index(
+            "ix_frame_objects_session_label_time",
+            "session_id",
+            "label",
+            "video_timestamp_seconds",
+        ),
+        Index(
+            "ix_frame_objects_session_class_time",
+            "session_id",
+            "class_id",
+            "video_timestamp_seconds",
+        ),
+        Index(
+            "ix_frame_objects_session_track_time",
+            "session_id",
+            "track_id",
+            "video_timestamp_seconds",
+        ),
+        Index("ix_frame_objects_track_time", "track_id", "video_timestamp_seconds"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    frame_record_id: Mapped[int] = mapped_column(
+        ForeignKey("frame_records.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    session_id: Mapped[str] = mapped_column(
+        ForeignKey("surveillance_sessions.id", ondelete="CASCADE"), nullable=False
+    )
+    detection_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    frame_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    video_timestamp_seconds: Mapped[float] = mapped_column(Float, nullable=False)
+    track_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    class_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    label: Mapped[str] = mapped_column(String(80), nullable=False)
+    confidence: Mapped[float] = mapped_column(Float, nullable=False)
+    x1: Mapped[float] = mapped_column(Float, nullable=False)
+    y1: Mapped[float] = mapped_column(Float, nullable=False)
+    x2: Mapped[float] = mapped_column(Float, nullable=False)
+    y2: Mapped[float] = mapped_column(Float, nullable=False)
+    consensus_class_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    consensus_label: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    class_consensus: Mapped[float | None] = mapped_column(Float, nullable=True)
+    class_consensus_status: Mapped[str | None] = mapped_column(String(16), nullable=True)
+
+
+class FrameIndexState(Base):
+    """Marks a frame as indexed, including frames with zero detections."""
+
+    __tablename__ = "frame_index_states"
+
+    frame_record_id: Mapped[int] = mapped_column(
+        ForeignKey("frame_records.id", ondelete="CASCADE"), primary_key=True
+    )
+    indexed_detection_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    indexed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
+
+
+
 class RestrictedZone(Base):
     __tablename__ = "restricted_zones"
 
