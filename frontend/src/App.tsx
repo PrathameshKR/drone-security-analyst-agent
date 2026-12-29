@@ -331,8 +331,26 @@ export default function App() {
     if (!selectedVideoId || !session || !["queued", "processing"].includes(session.status)) return;
     const timer = window.setInterval(() => {
       api<SurveillanceSession>(`/api/v1/sessions/${session.id}`)
-        .then((fresh) => {
+        .then(async (fresh) => {
           setSession(fresh);
+          if (["queued", "processing"].includes(fresh.status)) {
+            try {
+              const liveEvents = await api<SecurityEvent[]>(
+                `/api/v1/sessions/${fresh.id}/events?limit=200`,
+              );
+              setEvents(liveEvents);
+              if (liveEvents.length > alertCountRef.current) {
+                const newAlerts = liveEvents.length - alertCountRef.current;
+                const latest = liveEvents[0];
+                setNotice(
+                  `SECURITY ALERT · ${newAlerts} new restricted-zone entr${newAlerts === 1 ? "y" : "ies"}: ${latest.zone_name} · ${latest.consensus_label || latest.observed_label} · ${fmtTime(latest.entry_timestamp_seconds)}.`,
+                );
+              }
+              alertCountRef.current = liveEvents.length;
+            } catch (eventError) {
+              setError((eventError as Error).message);
+            }
+          }
           if (fresh.status === "completed" || fresh.status === "failed") {
             window.clearInterval(timer);
             loadSessionData(fresh.id).catch((err: Error) => setError(err.message));
@@ -584,26 +602,46 @@ export default function App() {
   };
 
   const saveZone = async () => {
-    if (!session || zonePoints.length < 3) {
-      setError("Draw at least three points to create a restricted zone.");
+    if (!selectedVideo || zonePoints.length < 3) {
+      setError("Select a video and draw at least three points to create a restricted zone.");
+      return;
+    }
+    if (session && ["queued", "processing"].includes(session.status)) {
+      setError("This replay is already running. Save the polygon for the next analysis run.");
       return;
     }
     setError(""); setNotice("");
     try {
-      const created = await api<RestrictedZone>(`/api/v1/sessions/${session.id}/zones`, {
-        method: "POST",
-        body: JSON.stringify({
-          name: zoneName.trim() || "Restricted area",
-          polygon: zonePoints,
-          monitored_class_ids: [0, 1, 2, 3, 5, 7],
-          severity: zoneSeverity,
-          enabled: true,
-        }),
-      });
-      setZones((current) => [...current, created]);
-      setSelectedZoneId(created.id);
-      setZonePoints([]); setDrawMode(false);
-      setNotice("Restricted zone saved. Evaluate it to scan this completed replay.");
+      const payload = {
+        name: zoneName.trim() || "Restricted area",
+        polygon: zonePoints,
+        monitored_class_ids: [0, 1, 2, 3, 5, 7],
+        severity: zoneSeverity,
+        enabled: true,
+      };
+      const template = await api<VideoRestrictedZone>(
+        `/api/v1/videos/${selectedVideo.id}/zones`,
+        { method: "POST", body: JSON.stringify(payload) },
+      );
+      setVideoZones((current) => [...current, template]);
+      setSelectedZoneId(template.id);
+
+      if (session) {
+        const attached = await api<RestrictedZone>(`/api/v1/sessions/${session.id}/zones`, {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+        setZones((current) => [...current, attached]);
+        setSelectedZoneId(attached.id);
+      }
+
+      setZonePoints([]);
+      setDrawMode(false);
+      setNotice(
+        session
+          ? "Polygon saved to this video and attached to the current replay. New analyses will inherit it automatically."
+          : "Polygon saved to this video. It will be retained and monitored automatically when you click Analyze.",
+      );
     } catch (err) { setError((err as Error).message); }
   };
 
@@ -1175,10 +1213,10 @@ export default function App() {
                   <section className="panel">
                     <div className="panel-heading">
                       <div><span className="eyebrow">RULE ENGINE</span><h2>Restricted-zone configuration</h2></div>
-                      <span className="count-pill">{zones.length} zones</span>
+                      <span className="count-pill">{session ? zones.length : videoZones.length} zones</span>
                     </div>
                     <div className="zone-editor">
-                      <div className="zone-editor-intro"><MapPin size={17} /><span>Define a polygon on the selected replay in Overview. Coordinates are normalized to the source frame, including portrait footage.</span></div>
+                      <div className="zone-editor-intro"><MapPin size={17} /><span>Draw and save polygons against the selected source video before analysis. Saved zones remain attached to that video and are automatically copied into every new replay session.</span></div>
                       <div className="zone-form">
                         <input value={zoneName} onChange={(e) => setZoneName(e.target.value)} placeholder="Zone name" aria-label="Zone name" />
                         <select value={zoneSeverity} onChange={(e) => setZoneSeverity(e.target.value)} aria-label="Zone severity">
@@ -1187,21 +1225,25 @@ export default function App() {
                       </div>
                       <div className="zone-actions">
                         <button className="button secondary" onClick={() => setReviewTab("overview")}><Video size={15} /> Open replay to draw</button>
-                        <button className={`button ${drawMode ? "warning" : "secondary"}`} onClick={() => { setReviewTab("overview"); setDrawMode(true); setZonePoints([]); }} disabled={!session || session.status === "processing" || session.status === "queued"}>
+                        <button className={`button ${drawMode ? "warning" : "secondary"}`} onClick={() => { setReviewTab("overview"); setDrawMode(true); setZonePoints([]); }} disabled={!selectedVideo || Boolean(session && ["processing", "queued"].includes(session.status))}>
                           <MapPin size={15} /> {drawMode ? "Continue drawing" : "Draw zone"}
                         </button>
-                        <button className="button primary" onClick={saveZone} disabled={!session || zonePoints.length < 3}><Check size={15} /> Save polygon ({zonePoints.length})</button>
+                        <button className="button primary" onClick={saveZone} disabled={!selectedVideo || zonePoints.length < 3}><Check size={15} /> Save polygon ({zonePoints.length})</button>
                         {drawMode && <button className="icon-button" title="Undo point" onClick={() => setZonePoints((points) => points.slice(0, -1))}><X size={15} /></button>}
                       </div>
-                      {zones.length > 0 && (
+                      {(session ? zones.length : videoZones.length) > 0 && (
                         <div className="zone-select-row">
                           <select value={selectedZoneId} onChange={(e) => setSelectedZoneId(e.target.value)} aria-label="Select restricted zone">
-                            {zones.map((zone) => <option key={zone.id} value={zone.id}>{zone.name} · {zone.severity}</option>)}
+                            {session
+                              ? zones.map((zone) => <option key={zone.id} value={zone.id}>{zone.name} · {zone.severity}</option>)
+                              : videoZones.map((zone) => <option key={zone.id} value={zone.id}>{zone.name} · {zone.severity}</option>)}
                           </select>
-                          <button className="button secondary" onClick={evaluateZone} disabled={!session || session.status !== "completed"}>Evaluate replay</button>
+                          {session && <button className="button secondary" onClick={evaluateZone} disabled={session.status !== "completed"}>Evaluate replay</button>}
                         </div>
                       )}
-                      <div className="zone-footnote">Monitored classes: person, bicycle, car, motorcycle, bus and truck. Evaluation requires a completed replay.</div>
+                      <div className="zone-footnote">
+                        Monitored classes: person, bicycle, car, motorcycle, bus and truck. During Analyze, each sampled frame is checked for outside-to-inside zone entry and alerts are raised live. Detection requires the YOLO model to be configured.
+                      </div>
                     </div>
                   </section>
 
@@ -1223,7 +1265,7 @@ export default function App() {
                           </button>
                         ))}
                       </div>
-                    ) : <div className="empty-state compact"><Shield size={24} /><strong>No security events</strong><span>Save a restricted zone and evaluate a completed replay.</span></div>}
+                    ) : <div className="empty-state compact"><Shield size={24} /><strong>No security events yet</strong><span>Run Analyze with a configured detector. New zone-entry alerts will appear here while frames are processed.</span></div>}
                   </section>
                 </div>
               )}
