@@ -172,6 +172,7 @@ def test_upload_create_session_and_index_replay(tmp_path, monkeypatch):
         assert time_search_result["items"][0]["frame_index"] == 2
         assert time_search_result["items"][0]["video_timestamp_seconds"] == 1.0
         assert time_search_result["items"][0]["objects"] == []
+        assert time_search_result["items"][0]["telemetry_context"]["location_label"] == "Garage"
 
         tracks_response = client.get(
             f"/api/v1/sessions/{session_id}/tracks"
