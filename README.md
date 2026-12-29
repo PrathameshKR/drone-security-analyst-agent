@@ -46,14 +46,17 @@ Every completed Analyze run automatically asks Gemini to write one concise sente
 
 ### Simulated drone telemetry
 
-The Overview tab can attach a simulated flight path when the analyst starts a new video analysis. The user configures a starting latitude/longitude, altitude, speed, heading and telemetry interval. The simulator generates a deterministic great-circle path and places samples on the source video's relative timeline, including the final video timestamp.
+The Overview tab includes simulated drone telemetry by default when starting a new video analysis. The operator can disable it or configure the starting latitude/longitude, altitude, speed, heading, sample interval and an ordered list of property checkpoints (for example: `Main gate, Garage, North perimeter, Loading bay`).
 
-- Telemetry is stored per surveillance session in `telemetry_samples`; separate analyses of the same video can have different simulated paths.
+The simulator creates a deterministic great-circle coordinate path from the configured start point, speed and heading. It assigns the configured checkpoint labels in order across the video-relative timeline, producing samples such as `00:02 · Garage · latitude · longitude · altitude · speed · heading`. This supports the assignment's time/location example while making the simulation explicit: checkpoint labels are synthetic scenario annotations distributed over the clip, not labels inferred from GPS geofences, map landmarks or the video itself.
+
+- Telemetry is stored per surveillance session in `telemetry_samples`, including the `location_label` checkpoint for each sample; separate analyses of the same video can use different telemetry scenarios.
 - `GET /api/v1/sessions/{session_id}/telemetry` returns the ordered time-series and supports `start_seconds`, `end_seconds` and `limit`.
-- The sample interval is configurable from 1 to 60 seconds and the simulator caps each session at 10,000 samples.
-- The replay player displays telemetry aligned to the current video time.
-- The Gemini agent has a read-only `get_telemetry` tool for point-in-time and time-range queries. It is instructed to label simulated telemetry and never present it as real drone GPS.
-- This feature generates synthetic movement; it does not connect to a real aircraft or establish actual flight position.
+- The sample interval is configurable from 1 to 60 seconds, 1 second by default, and the simulator caps each session at 10,000 samples.
+- The replay player displays the nearest timestamp-matched telemetry sample, including the named checkpoint, as the video is scrubbed.
+- Frame evidence returned by the Gemini `get_frame_evidence` tool includes the nearest telemetry context for that frame. Security-event records and the `search_events` tool likewise include nearest time-matched telemetry context, so the analyst can describe detections and alerts with the scenario location.
+- The Gemini agent has a read-only `get_telemetry` tool for point-in-time and time-range queries. It must distinguish synthetic checkpoint labels and coordinates from real aircraft GPS or actual map/geofence observations.
+- The simulator does not connect to a real aircraft, derive actual location from video, or establish a real flight path. Real telemetry ingestion and geospatial landmark matching remain future integrations.
 
 ### Timestamp and object frame index
 
@@ -251,7 +254,7 @@ All video and session endpoints are under `/api/v1`.
 
 1. Upload a video with `POST /api/v1/videos`.
 2. (Optional) Open **Restricted zones**, draw a polygon on the selected video, and save it. The polygon is retained against the source video.
-3. Choose **Analyze** in the UI. Optionally enable simulated telemetry and configure the generated flight path. The UI creates a session, copies saved video polygons into it, and immediately starts processing.
+3. Choose **Analyze** in the UI. Simulated telemetry is enabled by default; configure the starting position and ordered property checkpoint labels, or disable it for a video-only run. The UI creates a session, copies saved video polygons into it, and immediately starts processing.
 4. Alternatively, create a session with `POST /api/v1/videos/{video_id}/sessions` and start it with `POST /api/v1/sessions/{session_id}/process`.
 5. Poll `GET /api/v1/sessions/{session_id}` until `completed` or `failed`.
 6. Retrieve the automatically generated one-line summary with `GET /api/v1/sessions/{session_id}/summary`.
