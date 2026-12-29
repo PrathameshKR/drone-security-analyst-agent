@@ -21,6 +21,8 @@ The replay processor is separate from the agent reasoning loop. It processes fra
 ### Video library and sessions
 
 - Upload supported video formats: MP4, MOV, AVI, MKV, and WEBM.
+- Delete a source video together with all its replay sessions, detections, frame indexes, thumbnails, restricted zones and security events. Deletion is blocked while a replay is queued or processing.
+- Preserve audit history when a video is deleted by detaching historical audit rows from the removed session records.
 - Validate uploaded files and persist video metadata.
 - Create isolated surveillance sessions for each analysis run.
 - Sample frames against the original video's timeline (default 1 FPS).
@@ -196,6 +198,7 @@ All video and session endpoints are under `/api/v1`.
 | POST | `/videos` | Upload a video (multipart field: `file`) |
 | GET | `/videos` | List the video library |
 | GET | `/videos/{video_id}` | Get video metadata |
+| DELETE | `/videos/{video_id}` | Delete a video and all derived replay data; blocked during active processing |
 | GET | `/videos/{video_id}/file` | Stream the stored video |
 | POST | `/videos/{video_id}/sessions` | Create a surveillance session |
 | GET | `/videos/{video_id}/sessions` | List a video's sessions |
