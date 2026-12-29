@@ -43,7 +43,17 @@ Each track maintains a confidence-weighted, decayed class history. The output in
 
 Track retention is bounded by both missed sampled frames and elapsed source-video time. This is geometric tracking, not appearance-based re-identification: visually similar objects may still be confused, and fast motion, occlusion, or missed detections can still fragment IDs. The tracker does not establish a person's identity.
 
-## Export the model (one-time setup)
+
+
+### Object track history
+
+Track histories are aggregated from the stored per-frame detections; no duplicate track table is required for the current prototype. The API exposes:
+
+- `GET /api/v1/sessions/{session_id}/tracks` for track summaries (supports `min_observations` and `limit`).
+- `GET /api/v1/sessions/{session_id}/tracks/{track_id}` for chronological observations, including the original YOLO class, confidence, bounding box, and the class consensus recorded at that point.
+
+Track summaries report first/last observed source timestamps, observation counts, raw class counts, and the latest confirmed track-level consensus. Earlier frame observations intentionally retain the consensus known when that frame was processed; the history endpoint combines them so consumers can reason over the complete track. This is a read-time aggregation over stored frame records and is suitable for current session sizes; larger deployments may materialize track histories into dedicated indexed tables.
+\n## Export the model (one-time setup)
 
 Use a development machine with internet access. The exporter downloads the pretrained `yolo11n.pt` checkpoint if it is not already available, then produces the ONNX file.
 
@@ -111,7 +121,7 @@ All video and session endpoints are under `/api/v1`.
 | GET | `/videos/{video_id}/sessions` | List a video's sessions |
 | GET | `/sessions/{session_id}` | Get session status and counters |
 | POST | `/sessions/{session_id}/process` | Start replay processing |
-| GET | `/sessions/{session_id}/frames` | List indexed frames and detections |
+| GET | `/sessions/{session_id}/frames` | List indexed frames and detections |\n| GET | `/sessions/{session_id}/tracks` | List session object-track summaries |\n| GET | `/sessions/{session_id}/tracks/{track_id}` | Retrieve a track's full observation history |
 | GET | `/sessions/{session_id}/frames/{frame_index}/thumbnail` | Retrieve an evidence thumbnail |
 
 ## Session workflow
