@@ -116,6 +116,12 @@ class FrameObject(Base):
             "video_timestamp_seconds",
         ),
         Index(
+            "ix_frame_objects_session_consensus_time",
+            "session_id",
+            "consensus_label",
+            "video_timestamp_seconds",
+        ),
+        Index(
             "ix_frame_objects_session_track_time",
             "session_id",
             "track_id",
