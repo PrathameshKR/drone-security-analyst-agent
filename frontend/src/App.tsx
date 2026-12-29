@@ -161,6 +161,7 @@ export default function App() {
   const [frameSearchResults, setFrameSearchResults] = useState<FrameSearchPage | null>(null);
   const [frameSearchLoading, setFrameSearchLoading] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
+  const [pendingSeekTime, setPendingSeekTime] = useState<number | null>(null);
   const [zonePoints, setZonePoints] = useState<Point[]>([]);
   const [zoneName, setZoneName] = useState("Restricted area");
   const [zoneSeverity, setZoneSeverity] = useState("high");
@@ -283,6 +284,13 @@ export default function App() {
     }, 2000);
     return () => window.clearInterval(timer);
   }, [selectedVideoId, session?.id, session?.status, loadSessionData, loadSessions]);
+
+  useEffect(() => {
+    if (reviewTab !== "overview" || pendingSeekTime === null || !videoRef.current) return;
+    videoRef.current.currentTime = pendingSeekTime;
+    setCurrentTime(pendingSeekTime);
+    setPendingSeekTime(null);
+  }, [reviewTab, pendingSeekTime, selectedVideoId]);
 
   useEffect(() => {
     const canvas = overlayRef.current;
@@ -446,6 +454,9 @@ export default function App() {
     if (videoRef.current) {
       videoRef.current.currentTime = seconds;
       setCurrentTime(seconds);
+    } else {
+      setPendingSeekTime(seconds);
+      setReviewTab("overview");
     }
   };
 
@@ -755,6 +766,16 @@ export default function App() {
                         </div>
                       ) : (
                         <div className="empty-state player-empty"><Video size={30} /><strong>Select a video</strong><span>Upload or choose a source asset to load its replay.</span></div>
+                      )}
+                      {drawMode && (
+                        <div className="zone-draw-toolbar">
+                          <span><MapPin size={14} /> Click the video to add polygon points · {zonePoints.length} point(s)</span>
+                          <div>
+                            <button className="button secondary" onClick={() => { setDrawMode(false); setZonePoints([]); }}>Cancel</button>
+                            <button className="button secondary" onClick={() => setZonePoints((points) => points.slice(0, -1))} disabled={!zonePoints.length}>Undo</button>
+                            <button className="button primary" onClick={saveZone} disabled={zonePoints.length < 3}>Save zone</button>
+                          </div>
+                        </div>
                       )}
                       {session?.status === "created" && (
                         <div className="session-action-bar">
