@@ -9,10 +9,11 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.observability import current_correlation_id
 from app.services.audit import record_audit
-from app.db.models import FrameRecord, SurveillanceSession, TelemetrySample, VideoAsset
+from app.db.models import FrameRecord, SurveillanceSession, TelemetrySample, VideoAnalysisSummary, VideoAsset
 from app.db.session import get_db
 from app.schemas.frame_search import FrameSearchPage
 from app.schemas.telemetry import TelemetrySampleRead
+from app.schemas.video_summary import VideoSummaryRead
 from app.services.video.frame_index import search_frame_evidence
 from app.schemas.surveillance_session import (
     FrameRead,
@@ -126,6 +127,32 @@ def get_session(
     return session
 
 
+
+
+@router.get(
+    "/sessions/{session_id}/summary",
+    response_model=VideoSummaryRead,
+)
+def get_session_video_summary(
+    session_id: str,
+    db: Session = Depends(get_db),
+) -> VideoSummaryRead:
+    """Return the automatically generated one-line summary for a replay session."""
+    if db.get(SurveillanceSession, session_id) is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+
+    summary = db.get(VideoAnalysisSummary, session_id)
+    if summary is None:
+        return VideoSummaryRead(
+            session_id=session_id,
+            status="not_started",
+            summary=None,
+            model=None,
+            source_frames_count=0,
+            error_message=None,
+            generated_at=None,
+        )
+    return VideoSummaryRead.model_validate(summary)
 
 
 @router.get(
