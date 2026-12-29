@@ -430,6 +430,7 @@ export default function App() {
         setTracks([]);
         setEvents([]);
         setZones([]);
+        setTelemetrySamples([]);
         setSelectedTrack(null);
         setSelectedZoneId("");
         setFrameSearchResults(null);
@@ -896,6 +897,22 @@ export default function App() {
                             <button className="button secondary" onClick={() => { setDrawMode(false); setZonePoints([]); }}>Cancel</button>
                             <button className="button secondary" onClick={() => setZonePoints((points) => points.slice(0, -1))} disabled={!zonePoints.length}>Undo</button>
                             <button className="button primary" onClick={saveZone} disabled={zonePoints.length < 3}>Save zone</button>
+                          </div>
+                        </div>
+                      )}
+                      {activeTelemetry && (
+                        <div className="telemetry-readout">
+                          <div className="telemetry-readout-title">
+                            <span><Activity size={14} /> {activeTelemetry.source === "simulated" ? "SIMULATED DRONE TELEMETRY" : "DRONE TELEMETRY"}</span>
+                            <span>{fmtTime(activeTelemetry.video_timestamp_seconds)} video time</span>
+                          </div>
+                          <div className="telemetry-readout-grid">
+                            <div><span>LATITUDE</span><strong>{activeTelemetry.latitude.toFixed(6)}°</strong></div>
+                            <div><span>LONGITUDE</span><strong>{activeTelemetry.longitude.toFixed(6)}°</strong></div>
+                            <div><span>ALTITUDE</span><strong>{activeTelemetry.altitude_m.toFixed(1)} m</strong></div>
+                            <div><span>SPEED</span><strong>{activeTelemetry.speed_mps.toFixed(1)} m/s</strong></div>
+                            <div><span>HEADING</span><strong>{activeTelemetry.heading_degrees.toFixed(0)}°</strong></div>
+                            <div><span>SAMPLES</span><strong>{telemetrySamples.length}</strong></div>
                           </div>
                         </div>
                       )}
