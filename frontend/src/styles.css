@@ -1119,3 +1119,15 @@ input:focus, select:focus, textarea:focus { border-color: #0f766e; box-shadow: 0
 @media (max-width: 640px) {
   .overview-side-column { grid-template-columns: minmax(0, 1fr); }
 }
+
+
+/* Upload action sits directly above the source video library */
+.library-upload-row {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  min-height: 36px;
+}
+.library-upload-row .button {
+  height: 34px;
+}
