@@ -63,6 +63,12 @@ def test_upload_create_session_and_index_replay(tmp_path, monkeypatch):
                     "speed_mps": 5.0,
                     "heading_degrees": 90.0,
                     "sample_interval_seconds": 1,
+                    "location_labels": [
+                        "Main gate",
+                        "Garage",
+                        "North perimeter",
+                        "Loading bay",
+                    ],
                 },
             },
         )
@@ -81,6 +87,9 @@ def test_upload_create_session_and_index_replay(tmp_path, monkeypatch):
         assert all(sample["source"] == "simulated" for sample in telemetry)
         assert all(sample["altitude_m"] == 80.0 for sample in telemetry)
         assert all(sample["speed_mps"] == 5.0 for sample in telemetry)
+        assert [sample["location_label"] for sample in telemetry] == [
+            "Main gate", "Garage", "North perimeter", "Loading bay"
+        ]
         assert telemetry[-1]["longitude"] > telemetry[0]["longitude"]
 
         # A source video cannot be removed while a replay session is active.
