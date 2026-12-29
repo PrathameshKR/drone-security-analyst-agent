@@ -805,7 +805,7 @@ export default function App() {
                               <div className="video-stage" style={{
                                 aspectRatio: `${selectedVideo.width} / ${selectedVideo.height}`,
                                 maxWidth: selectedVideo.height > selectedVideo.width
-                                  ? `${Math.round(650 * selectedVideo.width / selectedVideo.height)}px`
+                                  ? `${Math.round(820 * selectedVideo.width / selectedVideo.height)}px`
                                   : undefined,
                               }}>
                                 <video
