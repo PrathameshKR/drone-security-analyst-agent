@@ -82,6 +82,15 @@ class RestrictedZoneCreate(BaseModel):
     severity: Literal["low", "medium", "high"] = "high"
     enabled: bool = True
 
+    @field_validator("monitored_class_ids")
+    @classmethod
+    def validate_class_ids(cls, values):
+        if len(values) != len(set(values)):
+            raise ValueError("monitored_class_ids must not contain duplicates")
+        if any(class_id < 0 or class_id > 79 for class_id in values):
+            raise ValueError("monitored_class_ids must be COCO class IDs 0 through 79")
+        return values
+
     @model_validator(mode="after")
     def validate_polygon_area(self):
         points = self.polygon
