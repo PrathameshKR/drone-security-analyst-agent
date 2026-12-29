@@ -65,7 +65,7 @@ def test_tracker_matches_small_motion_even_when_iou_is_below_threshold():
 
 
 def test_tracker_uses_source_timestamp_for_velocity_estimation():
-    tracker = IoUTracker()
+    tracker = IoUTracker(velocity_smoothing=0.0)
     first = tracker.update([make_detection(0, 0, 10, 10)], 0.0)
     second = tracker.update([make_detection(5, 0, 15, 10)], 0.5)
     track_id = first[0].track_id
@@ -84,7 +84,7 @@ def test_tracker_predicts_motion_across_sparse_frames():
 def test_hungarian_assignment_finds_global_minimum():
     # Greedy row-by-row matching would choose row 0 -> col 0 (cost 1),
     # forcing the poor row 1 -> col 1 (cost 100). The global optimum is
-    # row 0 -> col 1 and row 1 -> col 0 (total cost 3).
+    # row 0 -> col 1 and row 1 -> col 0 (total cost 4).
     assignment = _linear_sum_assignment([
         [1.0, 2.0],
         [2.0, 100.0],
