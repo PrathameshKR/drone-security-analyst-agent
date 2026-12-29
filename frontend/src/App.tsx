@@ -94,6 +94,11 @@ type SecurityEvent = {
   event_type: string; severity: string; entry_frame_index: number;
   entry_timestamp_seconds: number; observed_label: string; consensus_label: string | null;
   confidence: number; bounding_box: Record<string, number>;
+  telemetry_context: {
+    video_timestamp_seconds: number; location_label: string | null;
+    latitude: number; longitude: number; altitude_m: number;
+    speed_mps: number; heading_degrees: number; source: string;
+  } | null;
 };
 type Point = { x: number; y: number };
 type RestrictedZone = {
@@ -1027,7 +1032,7 @@ export default function App() {
                                       <span className="evidence-event-icon"><AlertTriangle size={13} /></span>
                                       <span className="evidence-event-copy">
                                         <strong>{item.event_type.replaceAll("_", " ")}</strong>
-                                        <span>{item.zone_name} · {fmtTime(item.entry_timestamp_seconds)}</span>
+                                        <span>{item.zone_name} · {fmtTime(item.entry_timestamp_seconds)}{item.telemetry_context?.location_label ? ` · ${item.telemetry_context.location_label}` : ""}</span>
                                       </span>
                                       <span className={`evidence-severity ${statusClass(item.severity)}`}>{item.severity}</span>
                                     </button>
@@ -1323,7 +1328,7 @@ export default function App() {
                             <div className="event-severity"><AlertTriangle size={15} /></div>
                             <div className="data-row-main">
                               <strong>{item.event_type.replaceAll("_", " ")}</strong>
-                              <span>{item.zone_name} · Track #{item.track_id} · {item.consensus_label || item.observed_label}</span>
+                              <span>{item.zone_name} · Track #{item.track_id} · {item.consensus_label || item.observed_label}{item.telemetry_context?.location_label ? ` · ${item.telemetry_context.location_label}` : ""}</span>
                             </div>
                             <div className="event-time"><strong>{fmtTime(item.entry_timestamp_seconds)}</strong><span>Frame {item.entry_frame_index}</span></div>
                           </button>
