@@ -229,6 +229,7 @@ export default function App() {
         zoneResult.some((zone) => zone.id === current) ? current : (zoneResult[0]?.id || "")
       );
       setSelectedTrack(null);
+      setFrameSearchResults(null);
     } finally {
       setLoadingReview(false);
     }
