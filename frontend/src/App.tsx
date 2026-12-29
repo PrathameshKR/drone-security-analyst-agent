@@ -771,12 +771,7 @@ export default function App() {
 
               {reviewTab === "overview" && (
                 <>
-                  <section className="metrics-grid">
-                    <Metric icon={<Film size={16} />} label="VIDEO LIBRARY" value={String(videos.length).padStart(2, "0")} detail="Uploaded assets" />
-                    <Metric icon={<Activity size={16} />} label="SAMPLED FRAMES" value={String(session?.sampled_frames_count ?? 0)} detail="Replay observations" />
-                    <Metric icon={<Boxes size={16} />} label="DETECTIONS" value={String(session?.detections_count ?? 0)} detail={session?.detector_enabled ? "YOLO ONNX · CPU" : "Detector not configured"} />
-                    <Metric icon={<AlertTriangle size={16} />} label="SECURITY EVENTS" value={String(events.length)} detail="Recorded rule events" />
-                  </section>
+
 
                   <div className="review-grid">
                     <section className="panel video-library">
@@ -1049,6 +1044,13 @@ export default function App() {
                         <div className="frame-search-footer">Showing {frameSearchResults.items.length} of {frameSearchResults.total} matching sampled frames.</div>
                       </div>
                     )}
+                  </section>
+
+                  <section className="metrics-grid metrics-grid-bottom" aria-label="Analysis summary">
+                    <Metric icon={<Film size={16} />} label="VIDEO LIBRARY" value={String(videos.length).padStart(2, "0")} detail="Uploaded assets" />
+                    <Metric icon={<Activity size={16} />} label="SAMPLED FRAMES" value={String(session?.sampled_frames_count ?? 0)} detail="Replay observations" />
+                    <Metric icon={<Boxes size={16} />} label="DETECTIONS" value={String(session?.detections_count ?? 0)} detail={session?.detector_enabled ? "YOLO ONNX · CPU" : "Detector not configured"} />
+                    <Metric icon={<AlertTriangle size={16} />} label="SECURITY EVENTS" value={String(events.length)} detail="Recorded rule events" />
                   </section>
                 </>
               )}
