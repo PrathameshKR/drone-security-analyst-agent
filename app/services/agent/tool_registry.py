@@ -508,26 +508,47 @@ def _get_video_timeline(db: Session, args: BaseModel) -> dict[str, Any]:
         .order_by(SecurityEvent.entry_timestamp_seconds)
         .limit(300)
     ).all()
+    frame_results = []
+    for frame in frames:
+        telemetry = db.scalar(
+            select(TelemetrySample)
+            .where(TelemetrySample.session_id == session.id)
+            .order_by(
+                func.abs(
+                    TelemetrySample.video_timestamp_seconds
+                    - frame.video_timestamp_seconds
+                )
+            )
+            .limit(1)
+        )
+        frame_results.append({
+            "frame_index": frame.frame_index,
+            "video_timestamp_seconds": frame.video_timestamp_seconds,
+            "detection_count": len(_decode_json(frame.detections_json, [])),
+            "telemetry_context": None if telemetry is None else {
+                "location_label": telemetry.location_label,
+                "latitude": telemetry.latitude,
+                "longitude": telemetry.longitude,
+                "altitude_m": telemetry.altitude_m,
+                "speed_mps": telemetry.speed_mps,
+                "heading_degrees": telemetry.heading_degrees,
+                "source": telemetry.source,
+                "video_timestamp_seconds": telemetry.video_timestamp_seconds,
+            },
+            "thumbnail_url": (
+                f"/api/v1/sessions/{session.id}/frames/"
+                f"{frame.frame_index}/thumbnail"
+                if frame.thumbnail_relative_path
+                else None
+            ),
+        })
     return {
         "session_id": session.id,
         "status": session.status,
         "sample_interval_seconds": session.sample_interval_seconds,
         "sampled_frames_count": session.sampled_frames_count,
         "frames_returned": len(frames),
-        "frames": [
-            {
-                "frame_index": frame.frame_index,
-                "video_timestamp_seconds": frame.video_timestamp_seconds,
-                "detection_count": len(_decode_json(frame.detections_json, [])),
-                "thumbnail_url": (
-                    f"/api/v1/sessions/{session.id}/frames/"
-                    f"{frame.frame_index}/thumbnail"
-                    if frame.thumbnail_relative_path
-                    else None
-                ),
-            }
-            for frame in frames
-        ],
+        "frames": frame_results,
         "events": [
             {
                 "event_id": event.id,
@@ -586,7 +607,7 @@ class AgentToolRegistry:
             ),
             "search_events": ToolSpec(
                 "search_events",
-                "Find recorded security events and return frame-level evidence anchors.",
+                "Find recorded security events and return frame-level evidence anchors with nearest time-matched telemetry/property checkpoint context when available.",
                 SearchEventsArgs,
                 _search_events,
             ),
@@ -622,7 +643,7 @@ class AgentToolRegistry:
             ),
             "get_video_timeline": ToolSpec(
                 "get_video_timeline",
-                "Return sampled frame timestamps and security-event markers for a session.",
+                "Return sampled frame timestamps, nearest time-matched simulated drone telemetry/property checkpoint context, and security-event markers for a session.",
                 GetVideoTimelineArgs,
                 _get_video_timeline,
             ),
