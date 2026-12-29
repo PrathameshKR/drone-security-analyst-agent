@@ -692,7 +692,6 @@ export default function App() {
           </div>
           <div>
             <div className="brand-name">FLYTBASE <span>SECURITY SYSTEMS</span></div>
-            <div className="brand-subtitle">DRONE SECURITY ANALYST</div>
           </div>
         </div>
         <h1 className="topbar-title">Drone Security Analysis</h1>
