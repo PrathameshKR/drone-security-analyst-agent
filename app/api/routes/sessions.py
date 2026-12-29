@@ -403,6 +403,28 @@ def search_session_frames(
         limit=limit,
         offset=offset,
     )
+    for item in result["items"]:
+        telemetry = db.scalar(
+            select(TelemetrySample)
+            .where(TelemetrySample.session_id == session_id)
+            .order_by(
+                func.abs(
+                    TelemetrySample.video_timestamp_seconds
+                    - item["video_timestamp_seconds"]
+                )
+            )
+            .limit(1)
+        )
+        item["telemetry_context"] = None if telemetry is None else {
+            "video_timestamp_seconds": telemetry.video_timestamp_seconds,
+            "location_label": telemetry.location_label,
+            "latitude": telemetry.latitude,
+            "longitude": telemetry.longitude,
+            "altitude_m": telemetry.altitude_m,
+            "speed_mps": telemetry.speed_mps,
+            "heading_degrees": telemetry.heading_degrees,
+            "source": telemetry.source,
+        }
     return FrameSearchPage.model_validate(result)
 
 
