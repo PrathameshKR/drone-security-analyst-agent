@@ -26,11 +26,24 @@ The replay processor is separate from the agent reasoning loop. It processes fra
 - Validate uploaded files and persist video metadata.
 - Create isolated surveillance sessions for each analysis run.
 - Sample frames against the original video's timeline (default 1 FPS).
+- Optionally create a deterministic simulated drone telemetry path for each analysis session, synchronized to video-relative seconds.
+- Store telemetry latitude, longitude, altitude, speed and heading as indexed time-series records; telemetry is explicitly marked as simulated.
 - Store source frame index, source timestamp and JPEG evidence thumbnail.
 - Save detections when an ONNX model is configured.
 - Index every sampled frame in `frame_index_states`, including frames with zero detections.
 - Store each detected object separately in `frame_objects` with source timestamp, frame index, class/label, confidence, bounding box, track ID and class-consensus metadata.
 - Backfill the searchable object index for historical frame records at startup; the backfill is idempotent and does not rerun video inference.
+
+### Simulated drone telemetry
+
+The Overview tab can attach a simulated flight path when the analyst starts a new video analysis. The user configures a starting latitude/longitude, altitude, speed, heading and telemetry interval. The simulator generates a deterministic great-circle path and places samples on the source video's relative timeline, including the final video timestamp.
+
+- Telemetry is stored per surveillance session in `telemetry_samples`; separate analyses of the same video can have different simulated paths.
+- `GET /api/v1/sessions/{session_id}/telemetry` returns the ordered time-series and supports `start_seconds`, `end_seconds` and `limit`.
+- The sample interval is configurable from 1 to 60 seconds and the simulator caps each session at 10,000 samples.
+- The replay player displays telemetry aligned to the current video time.
+- The Gemini agent has a read-only `get_telemetry` tool for point-in-time and time-range queries. It is instructed to label simulated telemetry and never present it as real drone GPS.
+- This feature generates synthetic movement; it does not connect to a real aircraft or establish actual flight position.
 
 ### Timestamp and object frame index
 
@@ -78,11 +91,12 @@ Missing detections do not imply that an object exited a zone. Repeated evaluatio
 The analyst endpoint accepts a natural-language question and uses Gemini to decide which registered evidence tools to call. It does not run on every sampled frame; it runs only when an analyst submits a question.
 
 - `POST /api/v1/agent/query` accepts `query`, optional `session_id`, and `max_tool_calls` (1-6).
-- Registered read-only tools: `get_system_status`, `search_sessions`, `search_events`, `search_tracks`, `get_track_history`, `get_frame_evidence`, `get_video_timeline`, `get_zone_configuration`, and `search_frames`.
+- Registered read-only tools: `get_system_status`, `search_sessions`, `search_events`, `search_tracks`, `get_track_history`, `get_frame_evidence`, `get_video_timeline`, `get_zone_configuration`, `search_frames`, and `get_telemetry`.
 - Tool arguments are validated with Pydantic before execution. A server-side budget limits each investigation to at most six tool calls.
 - When a session is selected, the server injects that session ID into session-specific tools and blocks cross-session session discovery.
 - The SDK's automatic function dispatch is disabled. The API receives proposed tool calls, executes them locally, audits the result, and then sends the result back to Gemini.
 - The `search_frames` tool can filter by source-video timestamp/range and object label, class ID, or track ID. The agent converts MM:SS / HH:MM:SS into video-relative seconds and cites returned frame indexes and timestamps.
+- The `get_telemetry` tool retrieves the simulated or imported drone position, altitude, speed and heading by video-relative timestamp or range. The agent must distinguish synthetic telemetry from real aircraft measurements.
 - The agent is instructed to cite session, frame, video-relative timestamp, track and event evidence; it must distinguish raw detections from class consensus and not claim person identity.
 - No write or configuration-changing tools are exposed yet. Zone changes and other consequential actions will require a separate confirmation workflow.
 - The model defaults to `gemini-3.8-flash`; override it with `GEMINI_MODEL`. Configure `GEMINI_API_KEY` before using the endpoint.
@@ -203,6 +217,7 @@ All video and session endpoints are under `/api/v1`.
 | POST | `/videos/{video_id}/sessions` | Create a surveillance session |
 | GET | `/videos/{video_id}/sessions` | List a video's sessions |
 | GET | `/sessions/{session_id}` | Get session status and counters |
+| GET | `/sessions/{session_id}/telemetry` | Retrieve telemetry synchronized to source-video time |
 | POST | `/sessions/{session_id}/process` | Start replay processing |
 | GET | `/sessions/{session_id}/frames` | List indexed frames and detections |
 | GET | `/sessions/{session_id}/frames/search` | Search sampled frames by source time and detected object |
@@ -219,8 +234,8 @@ All video and session endpoints are under `/api/v1`.
 ## Session workflow
 
 1. Upload a video with `POST /api/v1/videos`.
-2. Create a session with `POST /api/v1/videos/{video_id}/sessions`.
-3. Start it with `POST /api/v1/sessions/{session_id}/process`.
+2. Choose **Analyze** in the UI. Optionally enable simulated telemetry and configure the generated flight path. The UI creates a session and immediately starts processing.
+3. Alternatively, create a session with `POST /api/v1/videos/{video_id}/sessions` and start it with `POST /api/v1/sessions/{session_id}/process`.
 4. Poll `GET /api/v1/sessions/{session_id}` until `completed` or `failed`.
 5. Retrieve indexed frames with `GET /api/v1/sessions/{session_id}/frames`.
 
