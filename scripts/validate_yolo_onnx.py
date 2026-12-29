@@ -3,10 +3,15 @@ from __future__ import annotations
 import argparse
 import json
 import statistics
+import sys
 import time
 from pathlib import Path
 
 import cv2
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 from app.services.detection.opencv_yolo import OpenCVDNNYoloDetector
 
@@ -37,9 +42,10 @@ def main() -> None:
     )
 
     for _ in range(max(args.warmup, 0)):
-        detections = detector.detect(image)
+        detector.detect(image)
 
     elapsed_ms: list[float] = []
+    detections = []
     for _ in range(max(args.runs, 1)):
         started = time.perf_counter()
         detections = detector.detect(image)
