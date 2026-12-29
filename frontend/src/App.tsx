@@ -100,6 +100,11 @@ type RestrictedZone = {
   id: string; session_id: string; name: string; polygon: Point[];
   monitored_class_ids: number[]; severity: string; enabled: boolean;
 };
+type TelemetrySample = {
+  id: number; session_id: string; video_timestamp_seconds: number;
+  latitude: number; longitude: number; altitude_m: number;
+  speed_mps: number; heading_degrees: number; source: string;
+};
 type AgentResponse = {
   answer: string; model: string; session_id: string | null;
   tool_calls: Array<{ name: string; arguments: Record<string, unknown>; ok: boolean; error: string | null }>;
@@ -154,6 +159,14 @@ export default function App() {
   const [tracks, setTracks] = useState<TrackSummary[]>([]);
   const [events, setEvents] = useState<SecurityEvent[]>([]);
   const [zones, setZones] = useState<RestrictedZone[]>([]);
+  const [telemetrySamples, setTelemetrySamples] = useState<TelemetrySample[]>([]);
+  const [simulateTelemetry, setSimulateTelemetry] = useState(false);
+  const [telemetryLatitude, setTelemetryLatitude] = useState("18.5204");
+  const [telemetryLongitude, setTelemetryLongitude] = useState("73.8567");
+  const [telemetryAltitude, setTelemetryAltitude] = useState("60");
+  const [telemetrySpeed, setTelemetrySpeed] = useState("5");
+  const [telemetryHeading, setTelemetryHeading] = useState("90");
+  const [telemetryInterval, setTelemetryInterval] = useState("1");
   const [selectedZoneId, setSelectedZoneId] = useState("");
   const [selectedTrack, setSelectedTrack] = useState<TrackHistory | null>(null);
   const [frameSearchTime, setFrameSearchTime] = useState("");
@@ -190,6 +203,13 @@ export default function App() {
     () => videos.find((video) => video.id === selectedVideoId) || null,
     [videos, selectedVideoId],
   );
+  const activeTelemetry = useMemo(() => {
+    if (!telemetrySamples.length) return null;
+    return telemetrySamples.reduce((closest, sample) =>
+      Math.abs(sample.video_timestamp_seconds - currentTime) <
+      Math.abs(closest.video_timestamp_seconds - currentTime) ? sample : closest
+    );
+  }, [telemetrySamples, currentTime]);
   const activeFrame = useMemo(() => {
     if (!frames.length) return null;
     let closest = frames[0];
@@ -217,18 +237,20 @@ export default function App() {
   const loadSessionData = useCallback(async (sessionId: string) => {
     setLoadingReview(true);
     try {
-      const [sessionResult, frameResult, trackResult, eventResult, zoneResult] = await Promise.all([
+      const [sessionResult, frameResult, trackResult, eventResult, zoneResult, telemetryResult] = await Promise.all([
         api<SurveillanceSession>(`/api/v1/sessions/${sessionId}`),
         api<FrameRecord[]>(`/api/v1/sessions/${sessionId}/frames?limit=500`),
         api<TrackSummary[]>(`/api/v1/sessions/${sessionId}/tracks?limit=200`),
         api<SecurityEvent[]>(`/api/v1/sessions/${sessionId}/events?limit=200`),
         api<RestrictedZone[]>(`/api/v1/sessions/${sessionId}/zones`),
+        api<TelemetrySample[]>(`/api/v1/sessions/${sessionId}/telemetry`),
       ]);
       setSession(sessionResult);
       setFrames(frameResult);
       setTracks(trackResult);
       setEvents(eventResult);
       setZones(zoneResult);
+      setTelemetrySamples(telemetryResult);
       setSelectedZoneId((current) =>
         zoneResult.some((zone) => zone.id === current) ? current : (zoneResult[0]?.id || "")
       );
@@ -262,7 +284,7 @@ export default function App() {
 
   useEffect(() => {
     if (!selectedSessionId) {
-      setSession(null); setFrames([]); setTracks([]); setEvents([]); setZones([]);
+      setSession(null); setFrames([]); setTracks([]); setEvents([]); setZones([]); setTelemetrySamples([]);
       return;
     }
     loadSessionData(selectedSessionId).catch((err: Error) => setError(err.message));
@@ -423,18 +445,78 @@ export default function App() {
     }
   };
 
-  const createSession = async () => {
-    if (!selectedVideo) return;
-    setError(""); setNotice("");
+  const analyzeVideo = async () => {
+    if (!selectedVideo || processing) return;
+    setProcessing(true);
+    setError("");
+    setNotice("");
     try {
+      const sessionPayload: {
+        sample_interval_seconds: number;
+        simulated_telemetry?: {
+          start_latitude: number;
+          start_longitude: number;
+          altitude_m: number;
+          speed_mps: number;
+          heading_degrees: number;
+          sample_interval_seconds: number;
+        };
+      } = { sample_interval_seconds: 1 };
+
+      if (simulateTelemetry) {
+        const latitude = Number(telemetryLatitude);
+        const longitude = Number(telemetryLongitude);
+        const altitude = Number(telemetryAltitude);
+        const speed = Number(telemetrySpeed);
+        const heading = Number(telemetryHeading);
+        const interval = Number(telemetryInterval);
+        if (
+          !Number.isFinite(latitude) || latitude < -90 || latitude > 90 ||
+          !Number.isFinite(longitude) || longitude < -180 || longitude > 180 ||
+          !Number.isFinite(altitude) || altitude < 0 || altitude > 5000 ||
+          !Number.isFinite(speed) || speed < 0 || speed > 100 ||
+          !Number.isFinite(heading) || heading < 0 || heading >= 360 ||
+          !Number.isInteger(interval) || interval < 1 || interval > 60
+        ) {
+          throw new Error("Check telemetry values: coordinates, altitude, speed, heading and sample interval are outside their allowed ranges.");
+        }
+        sessionPayload.simulated_telemetry = {
+          start_latitude: latitude,
+          start_longitude: longitude,
+          altitude_m: altitude,
+          speed_mps: speed,
+          heading_degrees: heading,
+          sample_interval_seconds: interval,
+        };
+      }
+
       const created = await api<SurveillanceSession>(
         `/api/v1/videos/${selectedVideo.id}/sessions`,
-        { method: "POST", body: JSON.stringify({ sample_interval_seconds: 1 }) },
+        { method: "POST", body: JSON.stringify(sessionPayload) },
       );
-      await loadSessions(selectedVideo.id);
       setSelectedSessionId(created.id);
-      setNotice("A new 1 FPS replay session was created.");
-    } catch (err) { setError((err as Error).message); }
+      setSession(created);
+
+      const queued = await api<SurveillanceSession>(
+        `/api/v1/sessions/${created.id}/process`,
+        { method: "POST" },
+      );
+      setSession(queued);
+      const refreshedSessions = await api<SurveillanceSession[]>(
+        `/api/v1/videos/${selectedVideo.id}/sessions`,
+      );
+      setSessions(refreshedSessions);
+      setSelectedSessionId(created.id);
+      setNotice(
+        simulateTelemetry
+          ? "Analysis started with simulated drone telemetry synchronized to the video timeline."
+          : "Video analysis started at 1 frame per second.",
+      );
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setProcessing(false);
+    }
   };
 
   const startProcessing = async () => {
@@ -718,7 +800,47 @@ export default function App() {
                         <div className="session-create">
                           <div className="small-label">SELECTED SOURCE</div>
                           <strong>{selectedVideo.original_filename}</strong>
-                          <button className="button primary full" onClick={createSession}><Plus size={15} /> Create 1 FPS replay session</button>
+                          <label className="telemetry-toggle">
+                            <input
+                              type="checkbox"
+                              checked={simulateTelemetry}
+                              onChange={(event) => setSimulateTelemetry(event.target.checked)}
+                            />
+                            <span><Activity size={15} /> Add simulated drone telemetry</span>
+                          </label>
+                          {simulateTelemetry && (
+                            <div className="telemetry-config">
+                              <div className="telemetry-config-heading">
+                                <span>SIMULATED FLIGHT PATH</span>
+                                <span>Video-relative time</span>
+                              </div>
+                              <div className="telemetry-fields">
+                                <label>Start latitude
+                                  <input type="number" min="-90" max="90" step="0.000001" value={telemetryLatitude} onChange={(event) => setTelemetryLatitude(event.target.value)} />
+                                </label>
+                                <label>Start longitude
+                                  <input type="number" min="-180" max="180" step="0.000001" value={telemetryLongitude} onChange={(event) => setTelemetryLongitude(event.target.value)} />
+                                </label>
+                                <label>Altitude (m)
+                                  <input type="number" min="0" max="5000" step="1" value={telemetryAltitude} onChange={(event) => setTelemetryAltitude(event.target.value)} />
+                                </label>
+                                <label>Speed (m/s)
+                                  <input type="number" min="0" max="100" step="0.1" value={telemetrySpeed} onChange={(event) => setTelemetrySpeed(event.target.value)} />
+                                </label>
+                                <label>Heading (°)
+                                  <input type="number" min="0" max="359.99" step="1" value={telemetryHeading} onChange={(event) => setTelemetryHeading(event.target.value)} />
+                                </label>
+                                <label>Telemetry interval (s)
+                                  <input type="number" min="1" max="60" step="1" value={telemetryInterval} onChange={(event) => setTelemetryInterval(event.target.value)} />
+                                </label>
+                              </div>
+                              <p>Creates a straight-line simulated route from the starting coordinate. These values are synthetic, not live drone GPS.</p>
+                            </div>
+                          )}
+                          <button className="button primary full" onClick={analyzeVideo} disabled={processing || !selectedVideo}>
+                            {processing ? <Loader2 size={15} className="spin" /> : <Play size={15} />}
+                            {processing ? "Starting analysis…" : "Analyze"}
+                          </button>
                         </div>
                       )}
                     </section>
