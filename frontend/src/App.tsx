@@ -182,7 +182,7 @@ export default function App() {
   const [videoZones, setVideoZones] = useState<VideoRestrictedZone[]>([]);
   const [telemetrySamples, setTelemetrySamples] = useState<TelemetrySample[]>([]);
   const [videoSummary, setVideoSummary] = useState<VideoAnalysisSummary | null>(null);
-  const [simulateTelemetry, setSimulateTelemetry] = useState(false);
+  const [simulateTelemetry, setSimulateTelemetry] = useState(true);
   const [telemetryLatitude, setTelemetryLatitude] = useState("18.5204");
   const [telemetryLongitude, setTelemetryLongitude] = useState("73.8567");
   const [telemetryAltitude, setTelemetryAltitude] = useState("60");
@@ -1134,7 +1134,7 @@ export default function App() {
                               checked={simulateTelemetry}
                               onChange={(event) => setSimulateTelemetry(event.target.checked)}
                             />
-                            <span><Activity size={15} /> Add simulated drone telemetry</span>
+                            <span><Activity size={15} /> Include simulated drone telemetry</span>
                           </label>
                           {simulateTelemetry && (
                             <div className="telemetry-config">
