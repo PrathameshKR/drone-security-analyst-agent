@@ -81,6 +81,11 @@ type FrameSearchItem = {
   video_timestamp_seconds: number;
   thumbnail_url: string | null;
   matched_object_count: number;
+  telemetry_context: {
+    video_timestamp_seconds: number; location_label: string | null;
+    latitude: number; longitude: number; altitude_m: number;
+    speed_mps: number; heading_degrees: number; source: string;
+  } | null;
   objects: Array<{
     track_id: number | null; class_id: number; label: string; confidence: number;
     bbox: { x1: number; y1: number; x2: number; y2: number };
@@ -1220,6 +1225,9 @@ export default function App() {
                               <span>{item.matched_object_count
                                 ? item.objects.map((object) => `${object.label}${object.track_id === null ? "" : ` #${object.track_id}`}`).join(", ")
                                 : "No detected objects in this sampled frame"}</span>
+                              {item.telemetry_context?.location_label && (
+                                <span className="frame-search-location">DRONE LOCATION · {item.telemetry_context.location_label}</span>
+                              )}
                             </span>
                             <ArrowUpRight size={15} />
                           </button>
