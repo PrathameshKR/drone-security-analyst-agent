@@ -7,6 +7,8 @@ from sqlalchemy import asc, desc, select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.observability import current_correlation_id
+from app.services.audit import record_audit
 from app.db.models import FrameRecord, SurveillanceSession, VideoAsset
 from app.db.session import get_db
 from app.schemas.surveillance_session import (
@@ -56,6 +58,18 @@ def create_session(
         detector_enabled=False,
     )
     db.add(session)
+    record_audit(
+        db,
+        component="api",
+        action="session.created",
+        status="success",
+        message="Surveillance session created",
+        session_id=session.id,
+        context={
+            "video_id": video.id,
+            "sample_interval_seconds": interval,
+        },
+    )
     db.commit()
     db.refresh(session)
     return session
@@ -106,9 +120,22 @@ def start_session_processing(
         )
 
     session.status = "queued"
+    record_audit(
+        db,
+        component="api",
+        action="session.queued",
+        status="accepted",
+        message="Surveillance replay queued for processing",
+        session_id=session.id,
+        context={"video_id": session.video_id},
+    )
     db.commit()
     db.refresh(session)
-    background_tasks.add_task(process_surveillance_session, session_id)
+    background_tasks.add_task(
+        process_surveillance_session,
+        session_id,
+        current_correlation_id(),
+    )
     return session
 
 
