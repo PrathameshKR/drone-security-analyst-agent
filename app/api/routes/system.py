@@ -18,7 +18,7 @@ def system_info() -> dict[str, object]:
         "agent": {
             "provider": "gemini",
             "configured": bool(settings.gemini_api_key),
-            "implementation_status": "planned",
+            "implementation_status": "Gemini tool-calling agent enabled",
         },
         "database": {
             "backend": "postgresql" if settings.database_url else "sqlite",
