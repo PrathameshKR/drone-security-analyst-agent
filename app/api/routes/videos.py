@@ -1,18 +1,29 @@
 import logging
+import shutil
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
 from fastapi.responses import FileResponse
-from sqlalchemy import desc, select
+from sqlalchemy import delete, desc, select, update
 from sqlalchemy.orm import Session
 
 from app.core.observability import log_event
-from app.db.models import VideoAsset
+from app.db.models import (
+    AuditLog,
+    FrameIndexState,
+    FrameObject,
+    FrameRecord,
+    RestrictedZone,
+    SecurityEvent,
+    SurveillanceSession,
+    VideoAsset,
+)
 from app.services.audit import record_audit
 from app.db.session import get_db
 from app.schemas.video import VideoRead
 from app.services.video.storage import (
     inspect_video,
+    media_root,
     resolve_media_path,
     save_uploaded_video,
 )
@@ -138,6 +149,120 @@ async def upload_video(
 def list_videos(db: Session = Depends(get_db)) -> list[VideoAsset]:
     statement = select(VideoAsset).order_by(desc(VideoAsset.created_at))
     return list(db.scalars(statement).all())
+
+
+
+
+@router.delete(
+    "/videos/{video_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def delete_video(
+    video_id: str,
+    db: Session = Depends(get_db),
+) -> Response:
+    """Delete a source video and all derived replay data.
+
+    Audit history is intentionally retained and detached from deleted sessions.
+    A video cannot be deleted while one of its replay jobs is queued or running.
+    """
+    video = db.get(VideoAsset, video_id)
+    if video is None:
+        raise HTTPException(status_code=404, detail="Video not found")
+
+    sessions = list(
+        db.scalars(
+            select(SurveillanceSession).where(
+                SurveillanceSession.video_id == video_id
+            )
+        ).all()
+    )
+    active_sessions = [
+        session.id
+        for session in sessions
+        if session.status in {"queued", "processing"}
+    ]
+    if active_sessions:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "This video has replay sessions queued or processing. "
+                "Wait for them to finish before deleting the video."
+            ),
+        )
+
+    session_ids = [session.id for session in sessions]
+    source_path = resolve_media_path(video.relative_path)
+    frame_directories = [media_root() / "frames" / session_id for session_id in session_ids]
+
+    try:
+        if session_ids:
+            # Keep audit records, but detach them before removing their session FK.
+            db.execute(
+                update(AuditLog)
+                .where(AuditLog.session_id.in_(session_ids))
+                .values(session_id=None)
+            )
+            db.execute(delete(SecurityEvent).where(SecurityEvent.session_id.in_(session_ids)))
+            db.execute(delete(RestrictedZone).where(RestrictedZone.session_id.in_(session_ids)))
+            db.execute(delete(FrameObject).where(FrameObject.session_id.in_(session_ids)))
+            db.execute(delete(FrameIndexState).where(
+                FrameIndexState.frame_record_id.in_(
+                    select(FrameRecord.id).where(FrameRecord.session_id.in_(session_ids))
+                )
+            ))
+            db.execute(delete(FrameRecord).where(FrameRecord.session_id.in_(session_ids)))
+            db.execute(
+                delete(SurveillanceSession).where(
+                    SurveillanceSession.id.in_(session_ids)
+                )
+            )
+
+        record_audit(
+            db,
+            component="api",
+            action="video.deleted",
+            status="success",
+            message="Video and its derived replay data were deleted",
+            context={
+                "video_id": video_id,
+                "filename": video.original_filename,
+                "deleted_session_count": len(session_ids),
+                "deleted_session_ids": session_ids,
+            },
+        )
+        db.delete(video)
+        db.commit()
+    except Exception:
+        db.rollback()
+        logging.getLogger("drone_agent").exception(
+            "Could not delete video '%s' and its replay data", video_id
+        )
+        raise HTTPException(
+            status_code=500,
+            detail="Could not delete the video and its replay data.",
+        )
+
+    # File-system cleanup occurs only after the database transaction commits.
+    try:
+        source_path.unlink(missing_ok=True)
+        for directory in frame_directories:
+            shutil.rmtree(directory, ignore_errors=True)
+    except Exception:
+        log_event(
+            "video.delete.media_cleanup_failed",
+            "Video database records were deleted but some media files could not be removed",
+            level=logging.ERROR,
+            video_id=video_id,
+        )
+
+    log_event(
+        "video.deleted",
+        "Video and derived replay data deleted",
+        video_id=video_id,
+        deleted_session_count=len(session_ids),
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/videos/{video_id}", response_model=VideoRead)
