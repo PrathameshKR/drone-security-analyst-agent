@@ -601,7 +601,15 @@ export default function App() {
     if (frameSearchTime.trim()) {
       const timestamp = parseVideoTimestamp(frameSearchTime);
       if (timestamp === null) {
+        setFrameSearchResults(null);
         setError("Enter a video time as MM:SS or HH:MM:SS.");
+        return;
+      }
+      if (selectedVideo && timestamp > selectedVideo.duration_seconds) {
+        setFrameSearchResults(null);
+        setError(
+          `The selected video is ${fmtTime(selectedVideo.duration_seconds)} long. Enter a timestamp within that duration, or clear the time field to search the full video.`,
+        );
         return;
       }
       params.set("timestamp_seconds", String(timestamp));
@@ -1036,7 +1044,9 @@ export default function App() {
                       <button className="button primary" type="submit" disabled={frameSearchLoading || !selectedSessionId}>
                         {frameSearchLoading ? <Loader2 size={15} className="spin" /> : <Search size={15} />} Search frames
                       </button>
-                      <span className="frame-search-help">Search time as MM:SS / HH:MM:SS. Time uses video-relative seconds; point searches include a ±0.5s tolerance.</span>
+                      <span className="frame-search-help">
+                        Search time as MM:SS / HH:MM:SS. This video is {selectedVideo ? fmtTime(selectedVideo.duration_seconds) : "—"} long. Time and object filters are combined; clear the time field to search the entire video for an object.
+                      </span>
                     </form>
                     {frameSearchResults && (
                       <div className="frame-search-results">
