@@ -160,6 +160,19 @@ def test_gemini_telemetry_tool_retrieves_synchronized_samples_by_time():
         )
         assert timeline_result["ok"] is True
         assert timeline_result["result"]["frames"][0]["telemetry_context"]["location_label"] == "North perimeter"
+
+        search_result = AgentToolRegistry().execute(
+            db,
+            "search_frames",
+            {
+                "session_id": surveillance_session.id,
+                "timestamp_seconds": 2.0,
+                "tolerance_seconds": 0.1,
+            },
+            budget=ToolCallBudget(max_calls=2),
+        )
+        assert search_result["ok"] is True
+        assert search_result["result"]["items"][0]["telemetry_context"]["location_label"] == "North perimeter"
     finally:
         db.close()
 
