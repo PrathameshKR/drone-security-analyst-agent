@@ -7,7 +7,7 @@ A CPU-first, tool-using AI agent for analysing prerecorded drone surveillance vi
 - **API:** FastAPI
 - **Video processing:** OpenCV; sample at 1 frame per second using video-relative timestamps
 - **Detection:** YOLO11n exported to ONNX, executed with OpenCV DNN on CPU
-- **Tracking:** class-aware, lightweight IoU tracker baseline; replaceable by ByteTrack
+- **Tracking:** class-aware, timestamp-aware motion tracker with global Hungarian assignment
 - **Agent:** Gemini API for instruction parsing, tool selection, evidence interpretation, and investigation Q&A
 - **Persistence:** SQLite locally; PostgreSQL when `DATABASE_URL` is configured
 - **Media:** local media directory in development; persistent disk or object storage in deployment
@@ -35,7 +35,11 @@ The pretrained COCO model is a general-purpose baseline, not an aerial/drone-spe
 
 ### Tracking
 
-The initial tracker is a lightweight greedy IoU tracker with **class gating**: a track can only match a new detection of the same class. This prevents the same track ID from changing categories due only to overlapping boxes. It is not an appearance-based identity tracker; IDs can still fragment when objects move significantly between 1 FPS samples or when detections are missed.
+The tracker is class-aware and CPU-only. For each track, it estimates a smoothed constant velocity from consecutive bounding boxes and predicts the next box using the actual video-relative timestamp. Association combines predicted-box IoU with normalized center displacement and uses global Hungarian assignment rather than greedy pair selection.
+
+Tracks are strictly gated by detector class ID. This prevents a track from silently switching between person, car, motorcycle, or another COCO category. A temporary detector class change can therefore create a new track; class stabilization is a separate future improvement and must not be inferred from geometry alone.
+
+Track retention is bounded by both missed sampled frames and elapsed source-video time. This is geometric tracking, not appearance-based re-identification: two visually similar objects may still be confused, and fast motion, occlusion, or missed detections can still fragment IDs. The tracker does not establish a person's identity.
 
 ## Export the model (one-time setup)
 
@@ -76,7 +80,7 @@ Requires Python 3.10+.
 ```bash
 python -m venv .venv
 # Windows
-.venv\Scripts\activate
+.venv\\Scripts\\activate
 # Linux/macOS
 source .venv/bin/activate
 
