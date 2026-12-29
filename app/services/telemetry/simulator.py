@@ -4,15 +4,32 @@ from app.db.models import TelemetrySample
 from app.schemas.telemetry import SimulatedTelemetryConfig
 
 
+def _location_for_timestamp(
+    timestamp: float,
+    duration_seconds: float,
+    labels: list[str],
+) -> str:
+    """Assign an explicit scenario checkpoint to a video-relative time."""
+    if len(labels) == 1 or duration_seconds <= 0:
+        return labels[0]
+    segment = min(
+        len(labels) - 1,
+        int((timestamp / duration_seconds) * len(labels)),
+    )
+    return labels[max(0, segment)]
+
+
 def simulate_telemetry_samples(
     *,
     session_id: str,
     duration_seconds: float,
     config: SimulatedTelemetryConfig,
 ) -> list[TelemetrySample]:
-    """Generate a deterministic straight-line drone path on the WGS84 sphere.
+    """Generate deterministic GPS-style telemetry plus named property checkpoints.
 
-    All generated timestamps are relative to the beginning of the source video.
+    Coordinates move on a constant-heading great-circle path. Named checkpoints
+    are synthetic scenario annotations distributed in order across the video
+    timeline; they are not derived from GPS geofences or real map data.
     """
     if not math.isfinite(duration_seconds) or duration_seconds < 0:
         raise ValueError("Video duration must be a finite, non-negative value")
@@ -57,6 +74,11 @@ def simulate_telemetry_samples(
                 altitude_m=config.altitude_m,
                 speed_mps=config.speed_mps,
                 heading_degrees=config.heading_degrees,
+                location_label=_location_for_timestamp(
+                    timestamp,
+                    duration_seconds,
+                    config.location_labels,
+                ),
                 source="simulated",
             )
         )
