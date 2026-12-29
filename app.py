@@ -5,7 +5,7 @@ from typing import Any
 import cv2
 import requests
 import streamlit as st
-from PIL import Image
+from PIL import Image, ImageDraw
 from streamlit_drawable_canvas import st_canvas
 
 st.set_page_config(page_title="Drone Security Analyst", page_icon="🚁", layout="wide")
@@ -248,10 +248,15 @@ with library_tab:
             zone_video_ids = [v["id"] for v in videos]
             zone_video_id = st.selectbox("Video for zone editing", zone_video_ids,
                 format_func=lambda value: video_label(next(v for v in videos if v["id"] == value)), key="zone_video_id")
+            saved_zones = api("GET", f"/api/v1/videos/{zone_video_id}/zones")
             preview, source_width, source_height = load_video_preview(zone_video_id)
             display_width = min(900, source_width)
             display_height = max(1, round(source_height * display_width / source_width))
             preview = preview.resize((display_width, display_height))
+            overlay = ImageDraw.Draw(preview, "RGBA")
+            for saved_zone in saved_zones:
+                vertices = [(int(p["x"] * display_width), int(p["y"] * display_height)) for p in saved_zone["polygon"]]
+                overlay.polygon(vertices, fill=(255, 45, 45, 35), outline=(255, 45, 45, 230), width=3)
             st.write("Draw a closed polygon by clicking at least three points. Double-click to finish.")
             canvas = st_canvas(fill_color="rgba(255, 70, 70, 0.18)", stroke_width=3,
                 stroke_color="#ff3b30", background_image=preview, update_streamlit=True,
@@ -275,7 +280,6 @@ with library_tab:
                         "severity": severity, "enabled": True})
                     st.success("Saved zone: " + saved["name"])
                     st.rerun()
-            saved_zones = api("GET", f"/api/v1/videos/{zone_video_id}/zones")
             st.markdown("#### Saved zones")
             if not saved_zones:
                 st.info("No restricted zones saved for this video.")
