@@ -34,6 +34,16 @@ The replay processor is separate from the agent reasoning loop. It processes fra
 - Store each detected object separately in `frame_objects` with source timestamp, frame index, class/label, confidence, bounding box, track ID and class-consensus metadata.
 - Backfill the searchable object index for historical frame records at startup; the backfill is idempotent and does not rerun video inference.
 
+### Automatic one-line video summary
+
+Every completed Analyze run automatically asks Gemini to write one concise sentence about the visible scene and notable activity. The summary is grounded in up to four evenly spaced JPEG thumbnails from that session, sent in chronological order through Gemini's image understanding. It is not inferred solely from YOLO labels, and Gemini is not called once per frame.
+
+- The summary is stored per surveillance session in `video_analysis_summaries`, so separate analyses of the same uploaded video retain their own summaries.
+- `GET /api/v1/sessions/{session_id}/summary` returns the summary, generation status, Gemini model and number of source frames.
+- The replay panel displays the sentence automatically when processing completes.
+- Summary generation is best-effort: a Gemini/API/configuration failure records an unavailable status but does not fail otherwise successful replay processing.
+- Configure `GEMINI_API_KEY` to enable automatic summaries. Existing sessions created before this feature need to be analyzed again to generate a summary.
+
 ### Simulated drone telemetry
 
 The Overview tab can attach a simulated flight path when the analyst starts a new video analysis. The user configures a starting latitude/longitude, altitude, speed, heading and telemetry interval. The simulator generates a deterministic great-circle path and places samples on the source video's relative timeline, including the final video timestamp.
@@ -218,6 +228,7 @@ All video and session endpoints are under `/api/v1`.
 | GET | `/videos/{video_id}/sessions` | List a video's sessions |
 | GET | `/sessions/{session_id}` | Get session status and counters |
 | GET | `/sessions/{session_id}/telemetry` | Retrieve telemetry synchronized to source-video time |
+| GET | `/sessions/{session_id}/summary` | Retrieve the automatic Gemini video summary and generation status |
 | POST | `/sessions/{session_id}/process` | Start replay processing |
 | GET | `/sessions/{session_id}/frames` | List indexed frames and detections |
 | GET | `/sessions/{session_id}/frames/search` | Search sampled frames by source time and detected object |
@@ -237,7 +248,8 @@ All video and session endpoints are under `/api/v1`.
 2. Choose **Analyze** in the UI. Optionally enable simulated telemetry and configure the generated flight path. The UI creates a session and immediately starts processing.
 3. Alternatively, create a session with `POST /api/v1/videos/{video_id}/sessions` and start it with `POST /api/v1/sessions/{session_id}/process`.
 4. Poll `GET /api/v1/sessions/{session_id}` until `completed` or `failed`.
-5. Retrieve indexed frames with `GET /api/v1/sessions/{session_id}/frames`.
+5. Retrieve the automatically generated one-line summary with `GET /api/v1/sessions/{session_id}/summary`.
+6. Retrieve indexed frames with `GET /api/v1/sessions/{session_id}/frames`.
 
 When `MODEL_PATH` is empty, the replay still indexes frames and creates thumbnails, but detections remain empty. When the model is configured, each sampled frame is passed through the detector and tracker, and its detection records are stored with that session.
 
