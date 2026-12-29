@@ -2,7 +2,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.services.telemetry.simulator import SimulatedTelemetryConfig
+from app.schemas.telemetry import SimulatedTelemetryConfig
 
 
 class SessionCreate(BaseModel):
@@ -67,17 +67,3 @@ class TrackSummaryRead(BaseModel):
 class TrackHistoryRead(TrackSummaryRead):
     observations: list[TrackObservationRead]
 
-
-
-class TelemetrySampleRead(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: int
-    session_id: str
-    video_timestamp_seconds: float
-    latitude: float
-    longitude: float
-    altitude_m: float
-    speed_mps: float
-    heading_degrees: float
-    source: str
