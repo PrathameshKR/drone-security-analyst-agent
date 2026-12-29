@@ -78,10 +78,13 @@ def load_videos() -> list[dict]:
 def video_label(video: dict) -> str:
     return f"{video['original_filename']} · {video['duration_seconds']:.1f}s"
 
+@st.cache_data(show_spinner=False)
 def load_video_preview(video_id: str) -> tuple[Image.Image, int, int]:
+    metadata = api("GET", f"/api/v1/videos/{video_id}")
+    suffix = Path(metadata["original_filename"]).suffix or ".mp4"
     response = requests.get(f"{API}/api/v1/videos/{video_id}/file", timeout=90)
     response.raise_for_status()
-    with tempfile.NamedTemporaryFile(suffix=".mp4") as temp:
+    with tempfile.NamedTemporaryFile(suffix=suffix) as temp:
         temp.write(response.content)
         temp.flush()
         capture = cv2.VideoCapture(temp.name)
