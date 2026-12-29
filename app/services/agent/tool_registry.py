@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Callable, Literal
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, model_validator
 from sqlalchemy import desc, func, select
 from sqlalchemy.orm import Session
 
@@ -12,6 +12,7 @@ from app.core.config import settings
 from app.core.observability import log_event
 from app.db.models import (
     AuditLog,
+    FrameObject,
     FrameRecord,
     RestrictedZone,
     SecurityEvent,
@@ -19,6 +20,7 @@ from app.db.models import (
     VideoAsset,
 )
 from app.services.tracking.history import aggregate_track_histories
+from app.services.video.frame_index import search_frame_evidence
 
 
 class EmptyArgs(BaseModel):
@@ -41,6 +43,41 @@ class SearchEventsArgs(BaseModel):
     min_video_timestamp_seconds: float | None = Field(default=None, ge=0)
     max_video_timestamp_seconds: float | None = Field(default=None, ge=0)
     limit: int = Field(default=20, ge=1, le=100)
+
+
+class SearchFramesArgs(BaseModel):
+    session_id: str | None = Field(default=None, max_length=36)
+    video_id: str | None = Field(default=None, max_length=36)
+    start_seconds: float | None = Field(default=None, ge=0)
+    end_seconds: float | None = Field(default=None, ge=0)
+    timestamp_seconds: float | None = Field(default=None, ge=0)
+    tolerance_seconds: float = Field(default=0.5, ge=0, le=30)
+    object_label: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=80,
+        description="Exact detected object label such as person, car, or motorcycle.",
+    )
+    class_id: int | None = Field(default=None, ge=0, le=79)
+    track_id: int | None = Field(default=None, ge=1)
+    min_confidence: float | None = Field(default=None, ge=0, le=1)
+    limit: int = Field(default=30, ge=1, le=100)
+
+    @model_validator(mode="after")
+    def validate_time_filters(self):
+        if self.timestamp_seconds is not None and (
+            self.start_seconds is not None or self.end_seconds is not None
+        ):
+            raise ValueError(
+                "Use timestamp_seconds or a start_seconds/end_seconds range, not both"
+            )
+        if (
+            self.start_seconds is not None
+            and self.end_seconds is not None
+            and self.start_seconds > self.end_seconds
+        ):
+            raise ValueError("start_seconds must be less than or equal to end_seconds")
+        return self
 
 
 class SearchTracksArgs(BaseModel):
@@ -243,6 +280,25 @@ def _search_events(db: Session, args: BaseModel) -> dict[str, Any]:
     }
 
 
+def _search_frames(db: Session, args: BaseModel) -> dict[str, Any]:
+    params = SearchFramesArgs.model_validate(args)
+    return search_frame_evidence(
+        db,
+        session_id=params.session_id,
+        video_id=params.video_id,
+        start_seconds=params.start_seconds,
+        end_seconds=params.end_seconds,
+        timestamp_seconds=params.timestamp_seconds,
+        tolerance_seconds=params.tolerance_seconds,
+        object_label=params.object_label,
+        class_id=params.class_id,
+        track_id=params.track_id,
+        min_confidence=params.min_confidence,
+        limit=params.limit,
+        offset=0,
+    )
+
+
 def _load_histories(db: Session, session_id: str) -> list[dict[str, Any]]:
     _session_or_error(db, session_id)
     records = db.scalars(
@@ -414,6 +470,12 @@ class AgentToolRegistry:
                 "Find recorded security events and return frame-level evidence anchors.",
                 SearchEventsArgs,
                 _search_events,
+            ),
+            "search_frames": ToolSpec(
+                "search_frames",
+                "Search sampled frame evidence by video-relative timestamp, time range, object label/class, or track ID. Returns frame indexes, timestamps, bounding boxes, and evidence thumbnail URLs.",
+                SearchFramesArgs,
+                _search_frames,
             ),
             "search_tracks": ToolSpec(
                 "search_tracks",
