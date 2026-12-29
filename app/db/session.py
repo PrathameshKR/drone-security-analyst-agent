@@ -5,6 +5,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import settings
+from app.core.observability import log_event
 from app.db.base import Base
 
 
@@ -49,7 +50,13 @@ def init_db() -> None:
     from app.services.video.frame_index import backfill_frame_object_index
 
     with SessionLocal() as db:
-        backfill_frame_object_index(db)
+        backfill_result = backfill_frame_object_index(db)
+
+    log_event(
+        "frame_index.backfill.completed",
+        "Legacy frame/object index backfill completed",
+        **backfill_result,
+    )
 
 
 def get_db() -> Generator[Session, None, None]:
