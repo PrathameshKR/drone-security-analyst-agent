@@ -151,5 +151,27 @@ def test_gemini_telemetry_tool_retrieves_synchronized_samples_by_time():
         telemetry_context = frame_result["result"]["telemetry_context"]
         assert telemetry_context["location_label"] == "North perimeter"
         assert telemetry_context["video_timestamp_seconds"] == 2.0
+
+        timeline_result = AgentToolRegistry().execute(
+            db,
+            "get_video_timeline",
+            {"session_id": surveillance_session.id, "frames_limit": 10},
+            budget=ToolCallBudget(max_calls=2),
+        )
+        assert timeline_result["ok"] is True
+        assert timeline_result["result"]["frames"][0]["telemetry_context"]["location_label"] == "North perimeter"
     finally:
         db.close()
+
+
+def test_simulated_telemetry_rejects_duplicate_checkpoint_labels():
+    try:
+        SimulatedTelemetryConfig(
+            start_latitude=18.5,
+            start_longitude=73.8,
+            location_labels=["Main gate", "main gate"],
+        )
+    except ValueError as exc:
+        assert "unique" in str(exc)
+    else:
+        raise AssertionError("Expected duplicate checkpoint labels to be rejected")
