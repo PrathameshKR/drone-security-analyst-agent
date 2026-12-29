@@ -3,6 +3,8 @@ import numpy as np
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.db.models import SurveillanceSession
+from app.db.session import SessionLocal
 
 
 def make_test_video(path) -> bytes:
@@ -45,6 +47,18 @@ def test_upload_create_session_and_index_replay(tmp_path):
         assert created.headers["x-correlation-id"] == "workflow-correlation-001"
         session_id = created.json()["id"]
         assert created.json()["status"] == "created"
+
+        # A source video cannot be removed while a replay session is active.
+        with SessionLocal() as db:
+            active_session = db.get(SurveillanceSession, session_id)
+            active_session.status = "processing"
+            db.commit()
+        blocked_delete = client.delete(f"/api/v1/videos/{video['id']}")
+        assert blocked_delete.status_code == 409, blocked_delete.text
+        with SessionLocal() as db:
+            active_session = db.get(SurveillanceSession, session_id)
+            active_session.status = "created"
+            db.commit()
 
         audit = client.get(
             "/api/v1/logs",
@@ -113,3 +127,33 @@ def test_upload_create_session_and_index_replay(tmp_path):
         )
         assert thumbnail.status_code == 200
         assert thumbnail.headers["content-type"] == "image/jpeg"
+
+        source_file = client.get(f"/api/v1/videos/{video['id']}/file")
+        assert source_file.status_code == 200
+
+        deleted = client.delete(f"/api/v1/videos/{video['id']}")
+        assert deleted.status_code == 204, deleted.text
+        assert client.get(f"/api/v1/videos/{video['id']}").status_code == 404
+        assert client.get(f"/api/v1/videos/{video['id']}/file").status_code == 404
+        assert client.get(f"/api/v1/sessions/{session_id}").status_code == 404
+
+        preserved_session_audit = client.get(
+            "/api/v1/logs",
+            params={
+                "correlation_id": "workflow-correlation-001",
+                "action": "session.created",
+            },
+        )
+        assert preserved_session_audit.status_code == 200
+        assert preserved_session_audit.json()["total"] == 1
+        assert preserved_session_audit.json()["items"][0]["session_id"] is None
+
+        deletion_audit = client.get(
+            "/api/v1/logs",
+            params={"action": "video.deleted"},
+        )
+        assert deletion_audit.status_code == 200
+        assert any(
+            video["id"] in item["context_json"]
+            for item in deletion_audit.json()["items"]
+        )
