@@ -105,3 +105,28 @@ def test_missing_frames_do_not_create_false_exit_or_reentry():
 def test_invalid_image_dimensions_are_rejected():
     with pytest.raises(ValueError, match="image dimensions"):
         find_zone_entry_events([], [], 0, 100, {2})
+
+
+
+def test_intrusion_uses_confirmed_consensus_but_preserves_raw_label():
+    polygon = [(0.2, 0.2), (0.8, 0.2), (0.8, 0.8), (0.2, 0.8)]
+    detection = make_detection(
+        7, 250, 400, 350, 500, class_id=2, label="car"
+    )
+    detection.update({
+        "consensus_class_id": 3,
+        "consensus_label": "motorcycle",
+        "class_consensus_status": "confirmed",
+    })
+    events = find_zone_entry_events(
+        [make_record(0, 0.0, [detection])],
+        polygon,
+        500,
+        1000,
+        monitored_class_ids={3},
+    )
+    assert len(events) == 1
+    assert events[0]["observed_class_id"] == 2
+    assert events[0]["observed_label"] == "car"
+    assert events[0]["consensus_class_id"] == 3
+    assert events[0]["consensus_label"] == "motorcycle"
