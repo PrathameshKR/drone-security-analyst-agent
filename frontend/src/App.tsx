@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type MouseEvent, type ReactNode } from "react";
 import {
   Activity, AlertTriangle, ArrowUpRight, Bot, Boxes, Check, ChevronDown,
-  CircleDot, Clock3, FileSearch, Film, FolderOpen, Loader2, MapPin,
-  MessageSquare, Play, Plus, RefreshCw, Search, Send, Shield, Upload,
-  Video, X,
+  CircleDot, FileSearch, Film, FolderOpen, Loader2, MapPin,
+  Play, Plus, RefreshCw, Search, Send, Shield, Upload, Video, X,
 } from "lucide-react";
 import "./styles.css";
 
@@ -123,6 +122,8 @@ export default function App() {
   const [logComponent, setLogComponent] = useState("");
   const [auditPage, setAuditPage] = useState<AuditPage | null>(null);
   const [loadingLogs, setLoadingLogs] = useState(false);
+  const [apiConnected, setApiConnected] = useState(false);
+  const [agentConfigured, setAgentConfigured] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
   const overlayRef = useRef<HTMLCanvasElement>(null);
   const uploadRef = useRef<HTMLInputElement>(null);
@@ -150,7 +151,9 @@ export default function App() {
   const loadSessions = useCallback(async (videoId: string) => {
     const result = await api<SurveillanceSession[]>(`/api/v1/videos/${videoId}/sessions`);
     setSessions(result);
-    if (!selectedSessionId && result.length) setSelectedSessionId(result[0].id);
+    setSelectedSessionId((current) =>
+      result.some((item) => item.id === current) ? current : (result[0]?.id || "")
+    );
   }, [selectedSessionId]);
 
   const loadSessionData = useCallback(async (sessionId: string) => {
@@ -168,7 +171,9 @@ export default function App() {
       setTracks(trackResult);
       setEvents(eventResult);
       setZones(zoneResult);
-      setSelectedZoneId((current) => current || zoneResult[0]?.id || "");
+      setSelectedZoneId((current) =>
+        zoneResult.some((zone) => zone.id === current) ? current : (zoneResult[0]?.id || "")
+      );
       setSelectedTrack(null);
     } finally {
       setLoadingReview(false);
@@ -177,6 +182,15 @@ export default function App() {
 
   useEffect(() => {
     loadVideos().catch((err: Error) => setError(err.message));
+    api<{ agent?: { configured?: boolean } }>("/api/v1/system")
+      .then((system) => {
+        setApiConnected(true);
+        setAgentConfigured(Boolean(system.agent?.configured));
+      })
+      .catch(() => {
+        setApiConnected(false);
+        setAgentConfigured(false);
+      });
   }, [loadVideos]);
 
   useEffect(() => {
@@ -290,7 +304,7 @@ export default function App() {
     } catch (err) { setError((err as Error).message); }
   };
 
-  const onUpload = async (event: FormEvent<HTMLInputElement>) => {
+  const onUpload = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.currentTarget.files?.[0];
     if (!file) return;
     setUploading(true); setError(""); setNotice("");
@@ -341,7 +355,7 @@ export default function App() {
     }
   };
 
-  const onCanvasClick = (event: React.MouseEvent<HTMLCanvasElement>) => {
+  const onCanvasClick = (event: MouseEvent<HTMLCanvasElement>) => {
     if (!drawMode) return;
     const rect = event.currentTarget.getBoundingClientRect();
     const point = {
@@ -472,8 +486,8 @@ export default function App() {
           </button>
           <div className="sidebar-rule" />
           <div className="side-section-label">SYSTEM STATUS</div>
-          <div className="system-status"><span className="status-indicator" /> API connection <strong>READY</strong></div>
-          <div className="system-status"><span className="status-indicator amber" /> AI analyst <strong>{import.meta.env.VITE_AGENT_CONFIGURED === "true" ? "CONFIGURED" : "KEY REQUIRED"}</strong></div>
+          <div className="system-status"><span className={`status-indicator ${apiConnected ? "" : "offline"}`} /> API connection <strong>{apiConnected ? "ONLINE" : "OFFLINE"}</strong></div>
+          <div className="system-status"><span className={`status-indicator ${agentConfigured ? "" : "amber"}`} /> AI analyst <strong>{agentConfigured ? "CONFIGURED" : "KEY REQUIRED"}</strong></div>
           <div className="sidebar-footer">
             <div className="sidebar-footer-icon"><Activity size={16} /></div>
             <div><strong>Replay mode</strong><span>1 frame / second</span></div>
@@ -553,7 +567,12 @@ export default function App() {
                   </div>
                   {selectedVideo ? (
                     <div className="player-wrap">
-                      <div className="video-stage" style={{ aspectRatio: `${selectedVideo.width} / ${selectedVideo.height}` }}>
+                      <div className="video-stage" style={{
+                        aspectRatio: `${selectedVideo.width} / ${selectedVideo.height}`,
+                        maxWidth: selectedVideo.height > selectedVideo.width
+                          ? `${Math.round(650 * selectedVideo.width / selectedVideo.height)}px`
+                          : undefined,
+                      }}>
                         <video
                           ref={videoRef}
                           src={apiUrl(`/api/v1/videos/${selectedVideo.id}/file`)}
@@ -789,7 +808,7 @@ export default function App() {
   );
 }
 
-function Metric({ icon, label, value, detail }: { icon: React.ReactNode; label: string; value: string; detail: string }) {
+function Metric({ icon, label, value, detail }: { icon: ReactNode; label: string; value: string; detail: string }) {
   return (
     <div className="metric-card">
       <div className="metric-top"><span className="metric-icon">{icon}</span><span>{label}</span></div>
