@@ -11,6 +11,8 @@ from app.core.observability import current_correlation_id
 from app.services.audit import record_audit
 from app.db.models import FrameRecord, SurveillanceSession, VideoAsset
 from app.db.session import get_db
+from app.schemas.frame_search import FrameSearchPage
+from app.services.video.frame_index import search_frame_evidence
 from app.schemas.surveillance_session import (
     FrameRead,
     SessionCreate,
@@ -233,6 +235,59 @@ def list_session_frames(
             )
         )
     return result
+
+
+
+
+@router.get(
+    "/sessions/{session_id}/frames/search",
+    response_model=FrameSearchPage,
+)
+def search_session_frames(
+    session_id: str,
+    start_seconds: float | None = Query(default=None, ge=0),
+    end_seconds: float | None = Query(default=None, ge=0),
+    timestamp_seconds: float | None = Query(default=None, ge=0),
+    tolerance_seconds: float = Query(default=0.5, ge=0, le=30),
+    object_label: str | None = Query(default=None, min_length=1, max_length=80),
+    class_id: int | None = Query(default=None, ge=0, le=79),
+    track_id: int | None = Query(default=None, ge=1),
+    min_confidence: float | None = Query(default=None, ge=0, le=1),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+) -> FrameSearchPage:
+    """Find indexed frames by video-relative time and/or detected object."""
+    if db.get(SurveillanceSession, session_id) is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+    if timestamp_seconds is not None and (
+        start_seconds is not None or end_seconds is not None
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="Use timestamp_seconds or a start_seconds/end_seconds range, not both",
+        )
+    if start_seconds is not None and end_seconds is not None and start_seconds > end_seconds:
+        raise HTTPException(
+            status_code=422,
+            detail="start_seconds must be less than or equal to end_seconds",
+        )
+
+    result = search_frame_evidence(
+        db,
+        session_id=session_id,
+        start_seconds=start_seconds,
+        end_seconds=end_seconds,
+        timestamp_seconds=timestamp_seconds,
+        tolerance_seconds=tolerance_seconds,
+        object_label=object_label,
+        class_id=class_id,
+        track_id=track_id,
+        min_confidence=min_confidence,
+        limit=limit,
+        offset=offset,
+    )
+    return FrameSearchPage.model_validate(result)
 
 
 @router.get("/sessions/{session_id}/frames/{frame_index}/thumbnail")
