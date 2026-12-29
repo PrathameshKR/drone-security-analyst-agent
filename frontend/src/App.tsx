@@ -1,0 +1,800 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import {
+  Activity, AlertTriangle, ArrowUpRight, Bot, Boxes, Check, ChevronDown,
+  CircleDot, Clock3, FileSearch, Film, FolderOpen, Loader2, MapPin,
+  MessageSquare, Play, Plus, RefreshCw, Search, Send, Shield, Upload,
+  Video, X,
+} from "lucide-react";
+import "./styles.css";
+
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
+const apiUrl = (path: string) => `${API_BASE}${path}`;
+
+async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const headers = new Headers(options.headers || {});
+  if (options.body && !(options.body instanceof FormData) && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  const response = await fetch(apiUrl(path), { ...options, headers });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw new Error(body.detail || `Request failed (${response.status})`);
+  }
+  if (response.status === 204) return undefined as T;
+  return response.json() as Promise<T>;
+}
+
+type VideoAsset = {
+  id: string; original_filename: string; file_size_bytes: number;
+  duration_seconds: number; fps: number; width: number; height: number;
+  frame_count: number; created_at: string;
+};
+type SurveillanceSession = {
+  id: string; video_id: string; status: string; sample_interval_seconds: number;
+  sampled_frames_count: number; detections_count: number; detector_enabled: boolean;
+  created_at: string; started_at: string | null; completed_at: string | null;
+  error_message: string | null;
+};
+type Detection = {
+  track_id?: number; class_id: number; label: string; confidence: number;
+  x1: number; y1: number; x2: number; y2: number;
+  consensus_label?: string | null; consensus_class_id?: number | null;
+  class_consensus?: number | null; class_consensus_status?: string;
+};
+type FrameRecord = {
+  id: number; frame_index: number; video_timestamp_seconds: number;
+  detections: Detection[]; thumbnail_url: string | null;
+};
+type TrackSummary = {
+  track_id: number; first_seen_timestamp_seconds: number; last_seen_timestamp_seconds: number;
+  observation_count: number; raw_class_counts: Record<string, number>;
+  consensus_label: string | null; class_consensus: number | null;
+  class_consensus_status: string; class_observation_count: number;
+};
+type TrackHistory = TrackSummary & {
+  observations: Array<Detection & { frame_index: number; video_timestamp_seconds: number }>;
+};
+type SecurityEvent = {
+  id: number; session_id: string; zone_id: string; zone_name: string; track_id: number;
+  event_type: string; severity: string; entry_frame_index: number;
+  entry_timestamp_seconds: number; observed_label: string; consensus_label: string | null;
+  confidence: number; bounding_box: Record<string, number>;
+};
+type Point = { x: number; y: number };
+type RestrictedZone = {
+  id: string; session_id: string; name: string; polygon: Point[];
+  monitored_class_ids: number[]; severity: string; enabled: boolean;
+};
+type AgentResponse = {
+  answer: string; model: string; session_id: string | null;
+  tool_calls: Array<{ name: string; arguments: Record<string, unknown>; ok: boolean; error: string | null }>;
+  total_tool_calls: number; correlation_id: string | null;
+};
+type AuditLog = {
+  id: number; correlation_id: string | null; session_id: string | null; component: string;
+  action: string; status: string; level: string; message: string;
+  context_json: string; duration_ms: number | null; created_at: string;
+};
+type AuditPage = { items: AuditLog[]; total: number; limit: number; offset: number };
+type ChatMessage = {
+  id: string; role: "user" | "assistant"; text: string;
+  tools?: AgentResponse["tool_calls"]; model?: string;
+};
+
+function fmtTime(seconds: number) {
+  const whole = Math.max(0, Math.floor(seconds));
+  return `${String(Math.floor(whole / 60)).padStart(2, "0")}:${String(whole % 60).padStart(2, "0")}`;
+}
+function fmtBytes(bytes: number) {
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+function statusClass(value: string) {
+  return value.toLowerCase().replace(/[^a-z]+/g, "-");
+}
+
+export default function App() {
+  const [tab, setTab] = useState<"review" | "logs">("review");
+  const [videos, setVideos] = useState<VideoAsset[]>([]);
+  const [sessions, setSessions] = useState<SurveillanceSession[]>([]);
+  const [selectedVideoId, setSelectedVideoId] = useState("");
+  const [selectedSessionId, setSelectedSessionId] = useState("");
+  const [session, setSession] = useState<SurveillanceSession | null>(null);
+  const [frames, setFrames] = useState<FrameRecord[]>([]);
+  const [tracks, setTracks] = useState<TrackSummary[]>([]);
+  const [events, setEvents] = useState<SecurityEvent[]>([]);
+  const [zones, setZones] = useState<RestrictedZone[]>([]);
+  const [selectedZoneId, setSelectedZoneId] = useState("");
+  const [selectedTrack, setSelectedTrack] = useState<TrackHistory | null>(null);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [zonePoints, setZonePoints] = useState<Point[]>([]);
+  const [zoneName, setZoneName] = useState("Restricted area");
+  const [zoneSeverity, setZoneSeverity] = useState("high");
+  const [drawMode, setDrawMode] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [processing, setProcessing] = useState(false);
+  const [loadingReview, setLoadingReview] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [question, setQuestion] = useState("");
+  const [asking, setAsking] = useState(false);
+  const [logQuery, setLogQuery] = useState("");
+  const [logComponent, setLogComponent] = useState("");
+  const [auditPage, setAuditPage] = useState<AuditPage | null>(null);
+  const [loadingLogs, setLoadingLogs] = useState(false);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const overlayRef = useRef<HTMLCanvasElement>(null);
+  const uploadRef = useRef<HTMLInputElement>(null);
+
+  const selectedVideo = useMemo(
+    () => videos.find((video) => video.id === selectedVideoId) || null,
+    [videos, selectedVideoId],
+  );
+  const activeFrame = useMemo(() => {
+    if (!frames.length) return null;
+    let closest = frames[0];
+    for (const frame of frames) {
+      if (Math.abs(frame.video_timestamp_seconds - currentTime) <
+          Math.abs(closest.video_timestamp_seconds - currentTime)) closest = frame;
+    }
+    return Math.abs(closest.video_timestamp_seconds - currentTime) <= 0.75 ? closest : null;
+  }, [frames, currentTime]);
+
+  const loadVideos = useCallback(async () => {
+    const result = await api<VideoAsset[]>("/api/v1/videos");
+    setVideos(result);
+    if (!selectedVideoId && result.length) setSelectedVideoId(result[0].id);
+  }, [selectedVideoId]);
+
+  const loadSessions = useCallback(async (videoId: string) => {
+    const result = await api<SurveillanceSession[]>(`/api/v1/videos/${videoId}/sessions`);
+    setSessions(result);
+    if (!selectedSessionId && result.length) setSelectedSessionId(result[0].id);
+  }, [selectedSessionId]);
+
+  const loadSessionData = useCallback(async (sessionId: string) => {
+    setLoadingReview(true);
+    try {
+      const [sessionResult, frameResult, trackResult, eventResult, zoneResult] = await Promise.all([
+        api<SurveillanceSession>(`/api/v1/sessions/${sessionId}`),
+        api<FrameRecord[]>(`/api/v1/sessions/${sessionId}/frames?limit=500`),
+        api<TrackSummary[]>(`/api/v1/sessions/${sessionId}/tracks?limit=200`),
+        api<SecurityEvent[]>(`/api/v1/sessions/${sessionId}/events?limit=200`),
+        api<RestrictedZone[]>(`/api/v1/sessions/${sessionId}/zones`),
+      ]);
+      setSession(sessionResult);
+      setFrames(frameResult);
+      setTracks(trackResult);
+      setEvents(eventResult);
+      setZones(zoneResult);
+      setSelectedZoneId((current) => current || zoneResult[0]?.id || "");
+      setSelectedTrack(null);
+    } finally {
+      setLoadingReview(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadVideos().catch((err: Error) => setError(err.message));
+  }, [loadVideos]);
+
+  useEffect(() => {
+    if (!selectedVideoId) {
+      setSessions([]);
+      return;
+    }
+    loadSessions(selectedVideoId).catch((err: Error) => setError(err.message));
+  }, [selectedVideoId, loadSessions]);
+
+  useEffect(() => {
+    if (!selectedSessionId) {
+      setSession(null); setFrames([]); setTracks([]); setEvents([]); setZones([]);
+      return;
+    }
+    loadSessionData(selectedSessionId).catch((err: Error) => setError(err.message));
+  }, [selectedSessionId, loadSessionData]);
+
+  useEffect(() => {
+    if (!selectedVideoId || !session || !["queued", "processing"].includes(session.status)) return;
+    const timer = window.setInterval(() => {
+      api<SurveillanceSession>(`/api/v1/sessions/${session.id}`)
+        .then((fresh) => {
+          setSession(fresh);
+          if (fresh.status === "completed" || fresh.status === "failed") {
+            window.clearInterval(timer);
+            loadSessionData(fresh.id).catch((err: Error) => setError(err.message));
+            loadSessions(selectedVideoId).catch(() => undefined);
+          }
+        })
+        .catch((err: Error) => setError(err.message));
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [selectedVideoId, session?.id, session?.status, loadSessionData, loadSessions]);
+
+  useEffect(() => {
+    const canvas = overlayRef.current;
+    const video = videoRef.current;
+    if (!canvas || !selectedVideo) return;
+    canvas.width = selectedVideo.width;
+    canvas.height = selectedVideo.height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    for (const zone of zones) {
+      if (!zone.enabled || zone.polygon.length < 3) continue;
+      ctx.beginPath();
+      zone.polygon.forEach((point, index) => {
+        const x = point.x * canvas.width;
+        const y = point.y * canvas.height;
+        if (index === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.closePath();
+      ctx.fillStyle = "rgba(244, 63, 94, 0.10)";
+      ctx.strokeStyle = "rgba(251, 113, 133, 0.9)";
+      ctx.lineWidth = Math.max(2, canvas.width / 350);
+      ctx.fill(); ctx.stroke();
+      ctx.font = `bold ${Math.max(13, canvas.width / 36)}px sans-serif`;
+      ctx.fillStyle = "#fecdd3";
+      ctx.fillText(zone.name, zone.polygon[0].x * canvas.width, zone.polygon[0].y * canvas.height - 8);
+    }
+
+    if (activeFrame) {
+      for (const detection of activeFrame.detections || []) {
+        const x = detection.x1; const y = detection.y1;
+        const width = detection.x2 - detection.x1; const height = detection.y2 - detection.y1;
+        ctx.strokeStyle = detection.class_id === 0 ? "#38bdf8" : "#34d399";
+        ctx.lineWidth = Math.max(2, canvas.width / 320);
+        ctx.strokeRect(x, y, width, height);
+        const label = `#${detection.track_id ?? "—"} ${detection.consensus_label || detection.label} ${Math.round(detection.confidence * 100)}%`;
+        ctx.font = `bold ${Math.max(12, canvas.width / 42)}px sans-serif`;
+        const textWidth = ctx.measureText(label).width + 12;
+        const labelY = Math.max(0, y - Math.max(22, canvas.width / 26));
+        ctx.fillStyle = "rgba(2, 12, 27, .86)";
+        ctx.fillRect(x, labelY, textWidth, Math.max(22, canvas.width / 26));
+        ctx.fillStyle = "#e2e8f0";
+        ctx.fillText(label, x + 6, labelY + Math.max(16, canvas.width / 45));
+      }
+    }
+
+    if (zonePoints.length) {
+      ctx.beginPath();
+      zonePoints.forEach((point, index) => {
+        const x = point.x * canvas.width; const y = point.y * canvas.height;
+        if (index === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.strokeStyle = "#fbbf24";
+      ctx.fillStyle = "rgba(251, 191, 36, .14)";
+      ctx.lineWidth = Math.max(3, canvas.width / 240);
+      if (zonePoints.length > 2) { ctx.closePath(); ctx.fill(); }
+      ctx.stroke();
+      for (const point of zonePoints) {
+        ctx.beginPath();
+        ctx.arc(point.x * canvas.width, point.y * canvas.height, Math.max(4, canvas.width / 90), 0, Math.PI * 2);
+        ctx.fillStyle = "#fbbf24"; ctx.fill();
+      }
+    }
+    if (video && !video.paused && !video.ended) {
+      // The video element drives the overlay through onTimeUpdate; no frame decoding occurs here.
+    }
+  }, [selectedVideo, activeFrame, zones, zonePoints, currentTime]);
+
+  const refreshAll = async () => {
+    setError(""); setNotice("");
+    try {
+      await loadVideos();
+      if (selectedVideoId) await loadSessions(selectedVideoId);
+      if (selectedSessionId) await loadSessionData(selectedSessionId);
+      setNotice("Review data refreshed.");
+    } catch (err) { setError((err as Error).message); }
+  };
+
+  const onUpload = async (event: FormEvent<HTMLInputElement>) => {
+    const file = event.currentTarget.files?.[0];
+    if (!file) return;
+    setUploading(true); setError(""); setNotice("");
+    try {
+      const form = new FormData(); form.append("file", file);
+      const uploaded = await api<VideoAsset>("/api/v1/videos", { method: "POST", body: form });
+      await loadVideos();
+      setSelectedVideoId(uploaded.id);
+      setNotice(`Added ${uploaded.original_filename} to the video library.`);
+    } catch (err) { setError((err as Error).message); }
+    finally {
+      setUploading(false);
+      if (uploadRef.current) uploadRef.current.value = "";
+    }
+  };
+
+  const createSession = async () => {
+    if (!selectedVideo) return;
+    setError(""); setNotice("");
+    try {
+      const created = await api<SurveillanceSession>(
+        `/api/v1/videos/${selectedVideo.id}/sessions`,
+        { method: "POST", body: JSON.stringify({ sample_interval_seconds: 1 }) },
+      );
+      await loadSessions(selectedVideo.id);
+      setSelectedSessionId(created.id);
+      setNotice("A new 1 FPS replay session was created.");
+    } catch (err) { setError((err as Error).message); }
+  };
+
+  const startProcessing = async () => {
+    if (!session) return;
+    setProcessing(true); setError(""); setNotice("");
+    try {
+      const queued = await api<SurveillanceSession>(
+        `/api/v1/sessions/${session.id}/process`, { method: "POST" },
+      );
+      setSession(queued);
+      setNotice("Replay processing has been queued.");
+    } catch (err) { setError((err as Error).message); }
+    finally { setProcessing(false); }
+  };
+
+  const seekTo = (seconds: number) => {
+    if (videoRef.current) {
+      videoRef.current.currentTime = seconds;
+      setCurrentTime(seconds);
+    }
+  };
+
+  const onCanvasClick = (event: React.MouseEvent<HTMLCanvasElement>) => {
+    if (!drawMode) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const point = {
+      x: Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width)),
+      y: Math.min(1, Math.max(0, (event.clientY - rect.top) / rect.height)),
+    };
+    setZonePoints((current) => [...current, point]);
+  };
+
+  const saveZone = async () => {
+    if (!session || zonePoints.length < 3) {
+      setError("Draw at least three points to create a restricted zone.");
+      return;
+    }
+    setError(""); setNotice("");
+    try {
+      const created = await api<RestrictedZone>(`/api/v1/sessions/${session.id}/zones`, {
+        method: "POST",
+        body: JSON.stringify({
+          name: zoneName.trim() || "Restricted area",
+          polygon: zonePoints,
+          monitored_class_ids: [0, 1, 2, 3, 5, 7],
+          severity: zoneSeverity,
+          enabled: true,
+        }),
+      });
+      setZones((current) => [...current, created]);
+      setSelectedZoneId(created.id);
+      setZonePoints([]); setDrawMode(false);
+      setNotice("Restricted zone saved. Evaluate it to scan this completed replay.");
+    } catch (err) { setError((err as Error).message); }
+  };
+
+  const evaluateZone = async () => {
+    if (!session || !selectedZoneId) return;
+    setError(""); setNotice("");
+    try {
+      const result = await api<{ evaluated_frames: number; new_events_count: number; total_events_count: number }>(
+        `/api/v1/sessions/${session.id}/zones/${selectedZoneId}/evaluate`,
+        { method: "POST" },
+      );
+      const refreshed = await api<SecurityEvent[]>(`/api/v1/sessions/${session.id}/events?limit=200`);
+      setEvents(refreshed);
+      setNotice(`Evaluated ${result.evaluated_frames} frames · ${result.new_events_count} new event(s) · ${result.total_events_count} total.`);
+    } catch (err) { setError((err as Error).message); }
+  };
+
+  const openTrack = async (trackId: number) => {
+    if (!session) return;
+    try {
+      const history = await api<TrackHistory>(`/api/v1/sessions/${session.id}/tracks/${trackId}`);
+      setSelectedTrack(history);
+    } catch (err) { setError((err as Error).message); }
+  };
+
+  const askAgent = async (event: FormEvent) => {
+    event.preventDefault();
+    const prompt = question.trim();
+    if (!prompt || asking) return;
+    const userMessage: ChatMessage = { id: crypto.randomUUID(), role: "user", text: prompt };
+    setMessages((current) => [...current, userMessage]);
+    setQuestion(""); setAsking(true); setError("");
+    try {
+      const response = await api<AgentResponse>("/api/v1/agent/query", {
+        method: "POST",
+        body: JSON.stringify({ query: prompt, session_id: selectedSessionId || null, max_tool_calls: 6 }),
+      });
+      setMessages((current) => [...current, {
+        id: crypto.randomUUID(), role: "assistant", text: response.answer,
+        tools: response.tool_calls, model: response.model,
+      }]);
+    } catch (err) {
+      setMessages((current) => [...current, {
+        id: crypto.randomUUID(), role: "assistant", text: `The analyst request failed: ${(err as Error).message}`,
+      }]);
+    } finally { setAsking(false); }
+  };
+
+  const searchLogs = async (event?: FormEvent) => {
+    event?.preventDefault();
+    setLoadingLogs(true); setError("");
+    try {
+      const params = new URLSearchParams({ limit: "100", offset: "0" });
+      if (selectedSessionId) params.set("session_id", selectedSessionId);
+      if (logQuery.trim()) params.set("q", logQuery.trim());
+      if (logComponent) params.set("component", logComponent);
+      const result = await api<AuditPage>(`/api/v1/logs?${params}`);
+      setAuditPage(result);
+    } catch (err) { setError((err as Error).message); }
+    finally { setLoadingLogs(false); }
+  };
+
+  useEffect(() => {
+    if (tab === "logs") searchLogs().catch(() => undefined);
+    // Trigger a fresh logs query when entering the tab.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab]);
+
+  return (
+    <div className="app-shell">
+      <header className="topbar">
+        <div className="brand-lockup">
+          <div className="brand-mark"><Shield size={20} /></div>
+          <div>
+            <div className="brand-name">FLYTBASE <span>SECURITY SYSTEMS</span></div>
+            <div className="brand-subtitle">DRONE SECURITY ANALYST</div>
+          </div>
+        </div>
+        <div className="topbar-center">
+          <span className="live-dot" /> SURVEILLANCE REPLAY
+          <span className="topbar-divider" />
+          <span className="muted">CPU ANALYSIS NODE</span>
+        </div>
+        <div className="topbar-actions">
+          <span className="env-chip">LOCAL / API</span>
+          <button className="icon-button" onClick={refreshAll} title="Refresh data"><RefreshCw size={16} /></button>
+        </div>
+      </header>
+
+      <div className="workspace">
+        <aside className="sidebar">
+          <div className="side-section-label">WORKSPACE</div>
+          <button className={`nav-item ${tab === "review" ? "active" : ""}`} onClick={() => setTab("review")}>
+            <Video size={17} /> <span>Video review</span>
+          </button>
+          <button className={`nav-item ${tab === "logs" ? "active" : ""}`} onClick={() => setTab("logs")}>
+            <FileSearch size={17} /> <span>Audit & logs</span>
+          </button>
+          <div className="sidebar-rule" />
+          <div className="side-section-label">SYSTEM STATUS</div>
+          <div className="system-status"><span className="status-indicator" /> API connection <strong>READY</strong></div>
+          <div className="system-status"><span className="status-indicator amber" /> AI analyst <strong>{import.meta.env.VITE_AGENT_CONFIGURED === "true" ? "CONFIGURED" : "KEY REQUIRED"}</strong></div>
+          <div className="sidebar-footer">
+            <div className="sidebar-footer-icon"><Activity size={16} /></div>
+            <div><strong>Replay mode</strong><span>1 frame / second</span></div>
+          </div>
+        </aside>
+
+        <main className="main-content">
+          <div className="page-heading">
+            <div>
+              <div className="eyebrow">OPERATIONS / {tab === "review" ? "VIDEO REVIEW" : "OBSERVABILITY"}</div>
+              <h1>{tab === "review" ? "Surveillance review" : "Audit & operational logs"}</h1>
+              <p>{tab === "review" ? "Inspect replay evidence, track objects and investigate security events." : "Search traceable system actions and processing records."}</p>
+            </div>
+            {tab === "review" && (
+              <div className="heading-actions">
+                <button className="button secondary" onClick={() => uploadRef.current?.click()} disabled={uploading}>
+                  {uploading ? <Loader2 className="spin" size={16} /> : <Upload size={16} />} Upload video
+                </button>
+                <input ref={uploadRef} type="file" accept="video/mp4,video/quicktime,video/x-msvideo,video/x-matroska,video/webm" onChange={onUpload} hidden />
+              </div>
+            )}
+          </div>
+
+          {error && <div className="alert error"><AlertTriangle size={16} /> {error}<button onClick={() => setError("")}><X size={15} /></button></div>}
+          {notice && <div className="alert success"><Check size={16} /> {notice}<button onClick={() => setNotice("")}><X size={15} /></button></div>}
+
+          {tab === "review" ? (
+            <>
+              <section className="metrics-grid">
+                <Metric icon={<Film size={16} />} label="VIDEO LIBRARY" value={String(videos.length).padStart(2, "0")} detail="Uploaded assets" />
+                <Metric icon={<Activity size={16} />} label="SAMPLED FRAMES" value={String(session?.sampled_frames_count ?? 0)} detail="Replay observations" />
+                <Metric icon={<Boxes size={16} />} label="DETECTIONS" value={String(session?.detections_count ?? 0)} detail={session?.detector_enabled ? "YOLO ONNX · CPU" : "Detector not configured"} />
+                <Metric icon={<AlertTriangle size={16} />} label="SECURITY EVENTS" value={String(events.length)} detail="Recorded rule events" />
+              </section>
+
+              <div className="review-grid">
+                <section className="panel video-library">
+                  <div className="panel-heading">
+                    <div><span className="eyebrow">SOURCE ASSETS</span><h2>Video library</h2></div>
+                    <span className="count-pill">{videos.length}</span>
+                  </div>
+                  {videos.length === 0 ? (
+                    <div className="empty-state compact"><FolderOpen size={26} /><strong>No videos uploaded</strong><span>Add a recording to start a replay.</span></div>
+                  ) : (
+                    <div className="video-list">
+                      {videos.map((video) => (
+                        <button key={video.id} className={`video-card ${video.id === selectedVideoId ? "selected" : ""}`} onClick={() => setSelectedVideoId(video.id)}>
+                          <div className="video-thumb"><Film size={18} /></div>
+                          <div className="video-meta">
+                            <strong title={video.original_filename}>{video.original_filename}</strong>
+                            <span>{video.width} × {video.height} · {fmtTime(video.duration_seconds)} · {fmtBytes(video.file_size_bytes)}</span>
+                          </div>
+                          {video.id === selectedVideoId && <span className="selection-dot" />}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {selectedVideo && (
+                    <div className="session-create">
+                      <div className="small-label">SELECTED SOURCE</div>
+                      <strong>{selectedVideo.original_filename}</strong>
+                      <button className="button primary full" onClick={createSession}><Plus size={15} /> Create 1 FPS replay session</button>
+                    </div>
+                  )}
+                </section>
+
+                <section className="panel replay-panel">
+                  <div className="panel-heading replay-heading">
+                    <div><span className="eyebrow">VIDEO EVIDENCE</span><h2>Replay player</h2></div>
+                    <div className="player-controls-top">
+                      <select value={selectedSessionId} onChange={(e) => setSelectedSessionId(e.target.value)} disabled={!sessions.length}>
+                        <option value="">Select replay session</option>
+                        {sessions.map((item) => <option key={item.id} value={item.id}>{item.id.slice(0, 8)} · {item.status}</option>)}
+                      </select>
+                      {session && <span className={`status-chip ${statusClass(session.status)}`}>{session.status}</span>}
+                    </div>
+                  </div>
+                  {selectedVideo ? (
+                    <div className="player-wrap">
+                      <div className="video-stage" style={{ aspectRatio: `${selectedVideo.width} / ${selectedVideo.height}` }}>
+                        <video
+                          ref={videoRef}
+                          src={apiUrl(`/api/v1/videos/${selectedVideo.id}/file`)}
+                          controls
+                          playsInline
+                          onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+                          onLoadedMetadata={(e) => setCurrentTime(e.currentTarget.currentTime)}
+                        />
+                        <canvas
+                          ref={overlayRef}
+                          className={`overlay-canvas ${drawMode ? "drawing" : ""}`}
+                          onClick={onCanvasClick}
+                          style={{ pointerEvents: drawMode ? "auto" : "none" }}
+                        />
+                        <div className="player-timecode">{fmtTime(currentTime)} <span>/</span> {fmtTime(selectedVideo.duration_seconds)}</div>
+                      </div>
+                      <div className="player-caption">
+                        <span><CircleDot size={13} /> {activeFrame ? `Frame ${activeFrame.frame_index} · ${activeFrame.detections.length} detections` : "No sampled evidence at this timestamp"}</span>
+                        <span>{selectedVideo.width} × {selectedVideo.height}</span>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="empty-state player-empty"><Video size={30} /><strong>Select a video</strong><span>Upload or choose a source asset to load its replay.</span></div>
+                  )}
+                  {session?.status === "created" && (
+                    <div className="session-action-bar">
+                      <span>Session is ready to process at {session.sample_interval_seconds} FPS.</span>
+                      <button className="button primary" onClick={startProcessing} disabled={processing}><Play size={15} /> {processing ? "Queueing…" : "Process replay"}</button>
+                    </div>
+                  )}
+                  {session && ["queued", "processing"].includes(session.status) && (
+                    <div className="processing-bar"><Loader2 className="spin" size={16} /> Replay processing in progress · {session.sampled_frames_count} frames indexed</div>
+                  )}
+                  {session?.status === "failed" && <div className="alert error inline-alert">{session.error_message || "Replay processing failed."}</div>}
+                </section>
+              </div>
+
+              <section className="panel timeline-panel">
+                <div className="panel-heading">
+                  <div><span className="eyebrow">SOURCE TIMECODE</span><h2>Evidence timeline</h2></div>
+                  <span className="muted small">{frames.length} indexed frames · {events.length} event markers</span>
+                </div>
+                <div className="timeline-ruler">
+                  {frames.length ? frames.map((frame) => {
+                    const hasEvents = events.some((item) => item.entry_frame_index === frame.frame_index);
+                    return (
+                      <button key={frame.id} className={`timeline-mark ${hasEvents ? "event-mark" : ""} ${activeFrame?.id === frame.id ? "current" : ""}`} title={`Frame ${frame.frame_index} · ${fmtTime(frame.video_timestamp_seconds)}`} onClick={() => seekTo(frame.video_timestamp_seconds)}>
+                        <span className="mark-line" /><span className="mark-dot" />
+                        <span className="mark-label">{fmtTime(frame.video_timestamp_seconds)}</span>
+                      </button>
+                    );
+                  }) : <div className="timeline-empty">Process a replay to populate frame timestamps.</div>}
+                </div>
+              </section>
+
+              <div className="analysis-grid">
+                <section className="panel">
+                  <div className="panel-heading">
+                    <div><span className="eyebrow">DETECTION HISTORY</span><h2>Tracked objects</h2></div>
+                    <span className="count-pill">{tracks.length}</span>
+                  </div>
+                  {tracks.length ? (
+                    <div className="data-list">
+                      {tracks.map((track) => (
+                        <button className={`data-row ${selectedTrack?.track_id === track.track_id ? "selected" : ""}`} key={track.track_id} onClick={() => openTrack(track.track_id)}>
+                          <div className="track-avatar">#{track.track_id}</div>
+                          <div className="data-row-main">
+                            <strong>{track.consensus_label || Object.keys(track.raw_class_counts)[0] || "Unknown object"}</strong>
+                            <span>{track.observation_count} observations · {fmtTime(track.first_seen_timestamp_seconds)}–{fmtTime(track.last_seen_timestamp_seconds)}</span>
+                          </div>
+                          <span className={`confidence-tag ${track.class_consensus_status}`}>{track.class_consensus_status === "confirmed" ? "CONFIRMED" : "PENDING"}</span>
+                          <ChevronDown size={14} className="row-chevron" />
+                        </button>
+                      ))}
+                    </div>
+                  ) : <div className="empty-state compact"><Boxes size={24} /><strong>No object tracks</strong><span>Track history appears after detection processing.</span></div>}
+                  {selectedTrack && (
+                    <div className="track-detail">
+                      <div className="track-detail-heading"><strong>Track #{selectedTrack.track_id} history</strong><button className="text-button" onClick={() => setSelectedTrack(null)}>Close</button></div>
+                      <div className="track-stats">
+                        <span><b>{selectedTrack.observation_count}</b> observations</span>
+                        <span><b>{selectedTrack.class_consensus_status}</b> consensus</span>
+                        <span><b>{selectedTrack.class_consensus === null ? "—" : `${(selectedTrack.class_consensus * 100).toFixed(0)}%`}</b> score share</span>
+                      </div>
+                      <div className="observation-list">
+                        {selectedTrack.observations.slice(-8).map((item) => (
+                          <button key={item.frame_index} onClick={() => seekTo(item.video_timestamp_seconds)}>
+                            <span>{fmtTime(item.video_timestamp_seconds)}</span><strong>Frame {item.frame_index}</strong><span>{item.label}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </section>
+
+                <section className="panel">
+                  <div className="panel-heading">
+                    <div><span className="eyebrow">RULE ENGINE</span><h2>Restricted zones</h2></div>
+                    <span className="count-pill">{zones.length}</span>
+                  </div>
+                  <div className="zone-editor">
+                    <div className="zone-editor-intro"><MapPin size={17} /><span>Draw a polygon on the video to define a monitored area. Coordinates are normalized to the source frame.</span></div>
+                    <div className="zone-form">
+                      <input value={zoneName} onChange={(e) => setZoneName(e.target.value)} placeholder="Zone name" aria-label="Zone name" />
+                      <select value={zoneSeverity} onChange={(e) => setZoneSeverity(e.target.value)} aria-label="Zone severity">
+                        <option value="high">High severity</option><option value="medium">Medium severity</option><option value="low">Low severity</option>
+                      </select>
+                    </div>
+                    <div className="zone-actions">
+                      <button className={`button ${drawMode ? "warning" : "secondary"}`} onClick={() => { setDrawMode((value) => !value); setZonePoints([]); }} disabled={!session || session.status === "processing" || session.status === "queued"}>
+                        <MapPin size={15} /> {drawMode ? "Cancel drawing" : "Draw zone"}
+                      </button>
+                      {drawMode && <button className="button primary" onClick={saveZone} disabled={zonePoints.length < 3}><Check size={15} /> Save polygon ({zonePoints.length})</button>}
+                      {drawMode && <button className="icon-button" title="Undo point" onClick={() => setZonePoints((points) => points.slice(0, -1))}><X size={15} /></button>}
+                    </div>
+                    {zones.length > 0 && (
+                      <>
+                        <div className="zone-select-row">
+                          <select value={selectedZoneId} onChange={(e) => setSelectedZoneId(e.target.value)} aria-label="Select restricted zone">
+                            {zones.map((zone) => <option key={zone.id} value={zone.id}>{zone.name} · {zone.severity}</option>)}
+                          </select>
+                          <button className="button secondary" onClick={evaluateZone} disabled={!session || session.status !== "completed"}>Evaluate replay</button>
+                        </div>
+                      </>
+                    )}
+                    <div className="zone-footnote">Monitored classes: person, bicycle, car, motorcycle, bus and truck. Evaluation requires a completed replay.</div>
+                  </div>
+                </section>
+
+                <section className="panel events-panel">
+                  <div className="panel-heading">
+                    <div><span className="eyebrow">SECURITY REVIEW</span><h2>Events</h2></div>
+                    <span className="count-pill alert-count">{events.length}</span>
+                  </div>
+                  {events.length ? (
+                    <div className="data-list">
+                      {events.map((item) => (
+                        <button className="event-row" key={item.id} onClick={() => seekTo(item.entry_timestamp_seconds)}>
+                          <div className="event-severity"><AlertTriangle size={15} /></div>
+                          <div className="data-row-main">
+                            <strong>{item.event_type.replaceAll("_", " ")}</strong>
+                            <span>{item.zone_name} · Track #{item.track_id} · {item.consensus_label || item.observed_label}</span>
+                          </div>
+                          <div className="event-time"><strong>{fmtTime(item.entry_timestamp_seconds)}</strong><span>Frame {item.entry_frame_index}</span></div>
+                        </button>
+                      ))}
+                    </div>
+                  ) : <div className="empty-state compact"><Shield size={24} /><strong>No security events</strong><span>Save a restricted zone and evaluate a completed replay.</span></div>}
+                </section>
+
+                <section className="panel analyst-panel">
+                  <div className="panel-heading">
+                    <div><span className="eyebrow">NATURAL LANGUAGE INVESTIGATION</span><h2><Bot size={18} /> AI analyst</h2></div>
+                    <span className="ai-chip">GEMINI TOOL AGENT</span>
+                  </div>
+                  <div className="chat-feed">
+                    {messages.length === 0 ? (
+                      <div className="chat-welcome">
+                        <div className="chat-icon"><Bot size={21} /></div>
+                        <strong>Ask about this replay</strong>
+                        <span>The analyst searches stored events, object tracks, frame evidence and zone configuration.</span>
+                        <div className="suggested-prompts">
+                          <button onClick={() => setQuestion("Summarize the key security events in this replay.")}>Summarize security events <ArrowUpRight size={13} /></button>
+                          <button onClick={() => setQuestion("Which objects remained visible for the longest time?")}>Longest-observed objects <ArrowUpRight size={13} /></button>
+                        </div>
+                      </div>
+                    ) : messages.map((message) => (
+                      <div className={`chat-message ${message.role}`} key={message.id}>
+                        <div className="message-avatar">{message.role === "assistant" ? <Bot size={15} /> : "You"}</div>
+                        <div className="message-content">
+                          <div className="message-role">{message.role === "assistant" ? "ANALYST" : "YOU"}</div>
+                          <p>{message.text}</p>
+                          {message.tools && message.tools.length > 0 && (
+                            <div className="tool-trace">
+                              <span>TOOLS USED · {message.tools.length}</span>
+                              {message.tools.map((tool, index) => <div key={index}><i className={tool.ok ? "trace-ok" : "trace-fail"} />{tool.name}</div>)}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                    {asking && <div className="thinking-line"><Loader2 size={14} className="spin" /> Investigating evidence…</div>}
+                  </div>
+                  <form className="chat-composer" onSubmit={askAgent}>
+                    <textarea value={question} onChange={(e) => setQuestion(e.target.value)} placeholder="Ask a question about the surveillance evidence…" rows={2} />
+                    <button className="send-button" type="submit" disabled={!question.trim() || asking}><Send size={16} /></button>
+                  </form>
+                  <div className="chat-scope">{selectedSessionId ? `Scope: session ${selectedSessionId.slice(0, 8)} · read-only investigation` : "Scope: all indexed sessions · read-only investigation"}</div>
+                </section>
+              </div>
+            </>
+          ) : (
+            <section className="panel logs-panel">
+              <div className="logs-search-header">
+                <div><span className="eyebrow">OBSERVABILITY INDEX</span><h2>Search audit records</h2></div>
+                <span className="count-pill">{auditPage?.total ?? 0} records</span>
+              </div>
+              <form className="logs-filters" onSubmit={searchLogs}>
+                <label><span>Search text</span><div className="search-input"><Search size={15} /><input value={logQuery} onChange={(e) => setLogQuery(e.target.value)} placeholder="Action, message or context" /></div></label>
+                <label><span>Component</span><select value={logComponent} onChange={(e) => setLogComponent(e.target.value)}><option value="">All components</option><option value="api">API</option><option value="processor">Processor</option><option value="rules">Rules</option><option value="agent">Agent</option></select></label>
+                <button className="button primary" type="submit" disabled={loadingLogs}>{loadingLogs ? <Loader2 size={15} className="spin" /> : <Search size={15} />} Search logs</button>
+              </form>
+              <div className="logs-table-wrap">
+                <table className="logs-table">
+                  <thead><tr><th>TIME</th><th>COMPONENT</th><th>ACTION</th><th>STATUS</th><th>MESSAGE</th><th>DURATION</th></tr></thead>
+                  <tbody>
+                    {auditPage?.items.map((item) => (
+                      <tr key={item.id}>
+                        <td className="log-time">{new Date(item.created_at).toLocaleString()}</td>
+                        <td><span className="component-chip">{item.component}</span></td>
+                        <td className="mono">{item.action}</td>
+                        <td><span className={`status-chip ${statusClass(item.status)}`}>{item.status}</span></td>
+                        <td>{item.message}<div className="log-context">{item.session_id ? `Session ${item.session_id.slice(0, 8)}` : "Global"}{item.correlation_id ? ` · Correlation ${item.correlation_id.slice(0, 12)}` : ""}</div></td>
+                        <td className="mono">{item.duration_ms === null ? "—" : `${item.duration_ms.toFixed(1)} ms`}</td>
+                      </tr>
+                    ))}
+                    {!auditPage?.items.length && <tr><td colSpan={6} className="table-empty">No audit records match these filters.</td></tr>}
+                  </tbody>
+                </table>
+              </div>
+              <div className="logs-footer"><span>Showing {auditPage?.items.length ?? 0} of {auditPage?.total ?? 0} records · newest first</span><button className="button secondary" onClick={() => searchLogs()} disabled={loadingLogs}><RefreshCw size={14} /> Refresh</button></div>
+            </section>
+          )}
+
+          <footer className="footer-bar">
+            <span>FLYTBASE DRONE SECURITY ANALYST</span>
+            <span>REPLAY ANALYSIS · 1 FPS · CPU-FIRST PIPELINE</span>
+            <span>Evidence-led decisions <CircleDot size={11} /></span>
+          </footer>
+        </main>
+      </div>
+    </div>
+  );
+}
+
+function Metric({ icon, label, value, detail }: { icon: React.ReactNode; label: string; value: string; detail: string }) {
+  return (
+    <div className="metric-card">
+      <div className="metric-top"><span className="metric-icon">{icon}</span><span>{label}</span></div>
+      <strong>{value}</strong>
+      <span className="metric-detail">{detail}</span>
+    </div>
+  );
+}
