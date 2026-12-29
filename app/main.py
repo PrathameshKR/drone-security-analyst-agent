@@ -7,6 +7,7 @@ from uuid import uuid4
 from fastapi import FastAPI, Request
 
 from app.api.routes.events import router as events_router
+from app.api.routes.agent import router as agent_router
 from app.api.routes.health import router as health_router
 from app.api.routes.logs import router as logs_router
 from app.api.routes.sessions import router as sessions_router
@@ -47,6 +48,7 @@ app.include_router(videos_router, prefix="/api/v1", tags=["video library"])
 app.include_router(sessions_router, prefix="/api/v1", tags=["surveillance sessions"])
 app.include_router(events_router, prefix="/api/v1", tags=["security events"])
 app.include_router(logs_router, prefix="/api/v1", tags=["audit logs"])
+app.include_router(agent_router, prefix="/api/v1", tags=["AI analyst"])
 
 
 @app.middleware("http")
