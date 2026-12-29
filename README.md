@@ -26,6 +26,19 @@ The replay processor is separate from the agent reasoning loop. It processes fra
 - Sample frames against the original video's timeline (default 1 FPS).
 - Store source frame index, source timestamp and JPEG evidence thumbnail.
 - Save detections when an ONNX model is configured.
+- Index every sampled frame in `frame_index_states`, including frames with zero detections.
+- Store each detected object separately in `frame_objects` with source timestamp, frame index, class/label, confidence, bounding box, track ID and class-consensus metadata.
+- Backfill the searchable object index for historical frame records at startup; the backfill is idempotent and does not rerun video inference.
+
+### Timestamp and object frame index
+
+The original `frame_records` table remains the source of truth for sampled frames and their complete detection JSON. A normalized `frame_objects` table provides database indexes for fast lookup by session/time, object label/time, class/time and track/time. A separate `frame_index_states` row marks every frame as indexed, including empty frames.
+
+- `GET /api/v1/sessions/{session_id}/frames/search` searches frames by `timestamp_seconds` with a configurable tolerance, a `start_seconds`/`end_seconds` range, `object_label`, `class_id`, `track_id`, and `min_confidence`.
+- Time values are **video-relative seconds**, not wall-clock timestamps. A point query at 15 seconds with a 0.5-second tolerance searches the 14.5–15.5 second interval.
+- Object filters return only the matching indexed observations, with their track ID, bounding box, confidence and consensus metadata. Time-only searches also return sampled frames that contain no detections.
+- Existing sessions are indexed from their stored frame JSON at application startup. New processing writes frame and object rows in the same database transaction.
+- This is an index over sampled frames (default 1 FPS), not every decoded source frame. Events occurring entirely between samples may not appear.
 
 ### Object detection
 
@@ -63,10 +76,11 @@ Missing detections do not imply that an object exited a zone. Repeated evaluatio
 The analyst endpoint accepts a natural-language question and uses Gemini to decide which registered evidence tools to call. It does not run on every sampled frame; it runs only when an analyst submits a question.
 
 - `POST /api/v1/agent/query` accepts `query`, optional `session_id`, and `max_tool_calls` (1-6).
-- Registered read-only tools: `get_system_status`, `search_sessions`, `search_events`, `search_tracks`, `get_track_history`, `get_frame_evidence`, `get_video_timeline`, and `get_zone_configuration`.
+- Registered read-only tools: `get_system_status`, `search_sessions`, `search_events`, `search_tracks`, `get_track_history`, `get_frame_evidence`, `get_video_timeline`, `get_zone_configuration`, and `search_frames`.
 - Tool arguments are validated with Pydantic before execution. A server-side budget limits each investigation to at most six tool calls.
 - When a session is selected, the server injects that session ID into session-specific tools and blocks cross-session session discovery.
 - The SDK's automatic function dispatch is disabled. The API receives proposed tool calls, executes them locally, audits the result, and then sends the result back to Gemini.
+- The `search_frames` tool can filter by source-video timestamp/range and object label, class ID, or track ID. The agent converts MM:SS / HH:MM:SS into video-relative seconds and cites returned frame indexes and timestamps.
 - The agent is instructed to cite session, frame, video-relative timestamp, track and event evidence; it must distinguish raw detections from class consensus and not claim person identity.
 - No write or configuration-changing tools are exposed yet. Zone changes and other consequential actions will require a separate confirmation workflow.
 - The model defaults to `gemini-3.8-flash`; override it with `GEMINI_MODEL`. Configure `GEMINI_API_KEY` before using the endpoint.
@@ -188,6 +202,7 @@ All video and session endpoints are under `/api/v1`.
 | GET | `/sessions/{session_id}` | Get session status and counters |
 | POST | `/sessions/{session_id}/process` | Start replay processing |
 | GET | `/sessions/{session_id}/frames` | List indexed frames and detections |
+| GET | `/sessions/{session_id}/frames/search` | Search sampled frames by source time and detected object |
 | GET | `/sessions/{session_id}/tracks` | List session object-track summaries |
 | GET | `/sessions/{session_id}/tracks/{track_id}` | Retrieve a track's full observation history |
 | POST | `/sessions/{session_id}/zones` | Create a normalized polygon restricted zone |
