@@ -845,7 +845,7 @@ export default function App() {
               <nav className="review-tabs" aria-label="Video review sections">
                 <button className={reviewTab === "overview" ? "active" : ""} onClick={() => setReviewTab("overview")}><Video size={15} /> Overview</button>
                 <button className={reviewTab === "tracks" ? "active" : ""} onClick={() => setReviewTab("tracks")}><Boxes size={15} /> Tracked objects <span>{tracks.length}</span></button>
-                <button className={reviewTab === "zones" ? "active" : ""} onClick={() => setReviewTab("zones")}><MapPin size={15} /> Restricted zones <span>{zones.length}</span></button>
+                <button className={reviewTab === "zones" ? "active" : ""} onClick={() => setReviewTab("zones")}><MapPin size={15} /> Restricted zones <span>{session ? zones.length : videoZones.length}</span></button>
                 <button className={reviewTab === "analyst" ? "active" : ""} onClick={() => setReviewTab("analyst")}><Bot size={15} /> AI analyst</button>
               </nav>
 
