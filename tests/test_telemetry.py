@@ -2,7 +2,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.db.base import Base
-from app.db.models import SurveillanceSession, TelemetrySample, VideoAsset
+from app.db.models import FrameRecord, SurveillanceSession, TelemetrySample, VideoAsset
 from app.services.agent.tool_registry import AgentToolRegistry, ToolCallBudget
 from app.services.telemetry.simulator import (
     SimulatedTelemetryConfig,
@@ -35,6 +35,9 @@ def test_simulated_telemetry_is_timestamped_and_moves_on_heading():
     assert all(sample.speed_mps == 5.0 for sample in samples)
     assert all(sample.heading_degrees == 90.0 for sample in samples)
     assert all(sample.source == "simulated" for sample in samples)
+    assert [sample.location_label for sample in samples] == [
+        "Main gate", "Garage", "North perimeter", "Loading bay"
+    ]
 
 
 def test_simulated_telemetry_includes_video_end_and_caps_sample_count():
@@ -105,9 +108,17 @@ def test_gemini_telemetry_tool_retrieves_synchronized_samples_by_time():
                 speed_mps=4.0,
                 heading_degrees=0.0,
                 sample_interval_seconds=1,
+                location_labels=["Main gate", "Garage", "North perimeter", "Loading bay"],
             ),
         )
         db.add_all(samples)
+        db.add(FrameRecord(
+            session_id=surveillance_session.id,
+            frame_index=60,
+            video_timestamp_seconds=2.0,
+            thumbnail_relative_path=None,
+            detections_json='[{"track_id": 7, "label": "car"}]',
+        ))
         db.commit()
 
         result = AgentToolRegistry().execute(
@@ -127,6 +138,18 @@ def test_gemini_telemetry_tool_retrieves_synchronized_samples_by_time():
         sample = result["result"]["samples"][0]
         assert sample["video_timestamp_seconds"] == 2.0
         assert sample["altitude_m"] == 50.0
+        assert sample["location_label"] == "North perimeter"
         assert sample["source"] == "simulated"
+
+        frame_result = AgentToolRegistry().execute(
+            db,
+            "get_frame_evidence",
+            {"session_id": surveillance_session.id, "frame_index": 60},
+            budget=ToolCallBudget(max_calls=2),
+        )
+        assert frame_result["ok"] is True
+        telemetry_context = frame_result["result"]["telemetry_context"]
+        assert telemetry_context["location_label"] == "North perimeter"
+        assert telemetry_context["video_timestamp_seconds"] == 2.0
     finally:
         db.close()
