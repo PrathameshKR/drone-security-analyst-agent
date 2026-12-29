@@ -393,26 +393,7 @@ def process_surveillance_session(
                         confidence=item["confidence"],
                         bbox_json=json.dumps(item["bounding_box"]),
                     ))
-                    record_audit(
-                        db,
-                        component="rules",
-                        action="security.alert.created",
-                        status="alert",
-                        level="WARNING" if zone.severity in {"medium", "high"} else "INFO",
-                        message="Restricted-zone entry alert created during video analysis",
-                        session_id=session.id,
-                        context={
-                            "zone_id": zone.id,
-                            "zone_name": zone.name,
-                            "track_id": item["track_id"],
-                            "entry_frame_index": item["entry_frame_index"],
-                            "entry_timestamp_seconds": item["entry_timestamp_seconds"],
-                            "observed_label": item["observed_label"],
-                            "severity": zone.severity,
-                            "telemetry_context": telemetry_context,
-                        },
-                    )
-                    frame_events += 1
+
                     correlated_telemetry = telemetry_at(
                         item["entry_timestamp_seconds"]
                     )
@@ -429,17 +410,23 @@ def process_surveillance_session(
                     record_audit(
                         db,
                         component="rules",
-                        action="security.alert.telemetry_context",
-                        status="success" if telemetry_context else "not_available",
-                        message="Nearest timestamp-matched drone telemetry for security alert",
+                        action="security.alert.created",
+                        status="alert",
+                        level="WARNING" if zone.severity in {"medium", "high"} else "INFO",
+                        message="Restricted-zone entry detected during video analysis",
                         session_id=session.id,
                         context={
                             "zone_id": zone.id,
+                            "zone_name": zone.name,
+                            "track_id": item["track_id"],
                             "entry_frame_index": item["entry_frame_index"],
                             "entry_timestamp_seconds": item["entry_timestamp_seconds"],
+                            "observed_label": item["observed_label"],
+                            "severity": zone.severity,
                             "telemetry_context": telemetry_context,
                         },
                     )
+                    frame_events += 1
                     log_event(
                         "security.alert.created",
                         "Restricted-zone entry detected during live video analysis",
@@ -461,7 +448,7 @@ def process_surveillance_session(
                         ),
                     )
 
-            live_security_events += frame_events
+                    live_security_events += frame_events
             session.sampled_frames_count += 1
             session.detections_count += len(detections)
 
