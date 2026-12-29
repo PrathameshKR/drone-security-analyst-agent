@@ -280,10 +280,20 @@ def _search_events(db: Session, args: BaseModel) -> dict[str, Any]:
         )
 
     rows = db.execute(statement).all()
-    return {
-        "count": len(rows),
-        "events": [
-            {
+    event_results = []
+    for event, zone_name in rows:
+        telemetry = db.scalar(
+            select(TelemetrySample)
+            .where(TelemetrySample.session_id == event.session_id)
+            .order_by(
+                func.abs(
+                    TelemetrySample.video_timestamp_seconds
+                    - event.entry_timestamp_seconds
+                )
+            )
+            .limit(1)
+        )
+        event_results.append({
                 "event_id": event.id,
                 "event_type": event.event_type,
                 "severity": event.severity,
@@ -296,13 +306,24 @@ def _search_events(db: Session, args: BaseModel) -> dict[str, Any]:
                 "observed_label": event.observed_label,
                 "consensus_label": event.consensus_label,
                 "confidence": event.confidence,
+                "telemetry_context": None if telemetry is None else {
+                    "location_label": telemetry.location_label,
+                    "latitude": telemetry.latitude,
+                    "longitude": telemetry.longitude,
+                    "altitude_m": telemetry.altitude_m,
+                    "speed_mps": telemetry.speed_mps,
+                    "heading_degrees": telemetry.heading_degrees,
+                    "source": telemetry.source,
+                    "video_timestamp_seconds": telemetry.video_timestamp_seconds,
+                },
                 "evidence_url": (
                     f"/api/v1/sessions/{event.session_id}/frames/"
                     f"{event.entry_frame_index}/thumbnail"
                 ),
-            }
-            for event, zone_name in rows
-        ],
+            })
+    return {
+        "count": len(event_results),
+        "events": event_results,
     }
 
 
@@ -345,6 +366,7 @@ def _get_telemetry(db: Session, args: BaseModel) -> dict[str, Any]:
                 "altitude_m": sample.altitude_m,
                 "speed_mps": sample.speed_mps,
                 "heading_degrees": sample.heading_degrees,
+                "location_label": sample.location_label,
                 "source": sample.source,
             }
             for sample in samples
@@ -431,10 +453,35 @@ def _get_frame_evidence(db: Session, args: BaseModel) -> dict[str, Any]:
             f"Frame '{params.frame_index}' was not found in session '{params.session_id}'"
         )
     detections = _decode_json(record.detections_json, [])
+    telemetry = db.scalar(
+        select(TelemetrySample)
+        .where(TelemetrySample.session_id == params.session_id)
+        .order_by(
+            func.abs(
+                TelemetrySample.video_timestamp_seconds
+                - record.video_timestamp_seconds
+            )
+        )
+        .limit(1)
+    )
+    telemetry_context = None
+    if telemetry is not None:
+        telemetry_context = {
+            "video_timestamp_seconds": telemetry.video_timestamp_seconds,
+            "location_label": telemetry.location_label,
+            "latitude": telemetry.latitude,
+            "longitude": telemetry.longitude,
+            "altitude_m": telemetry.altitude_m,
+            "speed_mps": telemetry.speed_mps,
+            "heading_degrees": telemetry.heading_degrees,
+            "source": telemetry.source,
+            "time_basis": "video-relative seconds",
+        }
     return {
         "session_id": params.session_id,
         "frame_index": record.frame_index,
         "video_timestamp_seconds": record.video_timestamp_seconds,
+        "telemetry_context": telemetry_context,
         "detection_count": len(detections) if isinstance(detections, list) else 0,
         "detections": detections if isinstance(detections, list) else [],
         "thumbnail_url": (
@@ -545,7 +592,7 @@ class AgentToolRegistry:
             ),
             "get_telemetry": ToolSpec(
                 "get_telemetry",
-                "Retrieve simulated or imported drone telemetry synchronized to a surveillance session. Filter by a video-relative timestamp with tolerance or by a video-relative time range. Returns latitude, longitude, altitude, speed and heading.",
+                "Retrieve simulated or imported drone telemetry synchronized to a surveillance session. Filter by video-relative timestamp or range. Returns GPS-style position, named property checkpoint, altitude, speed, heading and source.",
                 GetTelemetryArgs,
                 _get_telemetry,
             ),
@@ -569,7 +616,7 @@ class AgentToolRegistry:
             ),
             "get_frame_evidence": ToolSpec(
                 "get_frame_evidence",
-                "Retrieve detections and the evidence thumbnail for one sampled frame.",
+                "Retrieve detections, the evidence thumbnail, and nearest timestamp-matched drone telemetry/location context for one sampled frame.",
                 GetFrameEvidenceArgs,
                 _get_frame_evidence,
             ),
