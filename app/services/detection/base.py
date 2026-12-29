@@ -14,6 +14,11 @@ class DetectionResult:
     x2: float
     y2: float
     track_id: int | None = None
+    consensus_class_id: int | None = None
+    consensus_label: str | None = None
+    class_consensus: float | None = None
+    class_observation_count: int | None = None
+    class_consensus_status: str | None = None
 
 
 class Detector(Protocol):
