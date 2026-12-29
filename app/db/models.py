@@ -68,6 +68,42 @@ class SurveillanceSession(Base):
     )
 
 
+class TelemetrySample(Base):
+    """Simulated or imported drone telemetry synchronized to video-relative time."""
+
+    __tablename__ = "telemetry_samples"
+    __table_args__ = (
+        UniqueConstraint(
+            "session_id",
+            "video_timestamp_seconds",
+            name="uq_session_telemetry_timestamp",
+        ),
+        Index(
+            "ix_telemetry_session_timestamp",
+            "session_id",
+            "video_timestamp_seconds",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    session_id: Mapped[str] = mapped_column(
+        ForeignKey("surveillance_sessions.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    video_timestamp_seconds: Mapped[float] = mapped_column(Float, nullable=False)
+    latitude: Mapped[float] = mapped_column(Float, nullable=False)
+    longitude: Mapped[float] = mapped_column(Float, nullable=False)
+    altitude_m: Mapped[float] = mapped_column(Float, nullable=False)
+    speed_mps: Mapped[float] = mapped_column(Float, nullable=False)
+    heading_degrees: Mapped[float] = mapped_column(Float, nullable=False)
+    source: Mapped[str] = mapped_column(String(24), default="simulated", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
+
+
+
 class FrameRecord(Base):
     __tablename__ = "frame_records"
     __table_args__ = (
