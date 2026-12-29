@@ -23,7 +23,6 @@ Do not set DATABASE_URL in Streamlit secrets. SQLite will be created automatical
 ```toml
 GEMINI_API_KEY = "your-gemini-api-key"
 GEMINI_MODEL = "gemini-3.8-flash"
-APP_ENV = "production"
 ```
 
 Do not add DATABASE_URL; leaving it unset selects SQLite. Keep secrets out of Git.
