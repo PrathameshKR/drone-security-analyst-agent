@@ -5,11 +5,18 @@ from dataclasses import asdict
 from datetime import datetime, timezone
 
 import cv2
-from sqlalchemy import asc, select
+from sqlalchemy import asc, func, select
 
 from app.core.config import settings
 from app.core.observability import bind_correlation_id, log_event, reset_correlation_id
-from app.db.models import FrameRecord, SurveillanceSession, VideoAnalysisSummary, VideoAsset
+from app.db.models import (
+    FrameRecord,
+    RestrictedZone,
+    SecurityEvent,
+    SurveillanceSession,
+    VideoAnalysisSummary,
+    VideoAsset,
+)
 from app.db.session import SessionLocal
 from app.services.audit import record_audit
 from app.services.detection.opencv_yolo import build_detector
@@ -18,6 +25,7 @@ from app.services.video.replay import iter_sampled_frames
 from app.services.video.frame_index import index_frame_record
 from app.services.video.storage import media_root, resolve_media_path
 from app.services.video.summary import MAX_SUMMARY_FRAMES, generate_video_summary
+from app.services.events.restricted_zone import find_zone_entry_events
 
 
 def _utc_now() -> datetime:
@@ -259,6 +267,40 @@ def process_surveillance_session(
         frame_directory = media_root() / "frames" / session.id
         frame_directory.mkdir(parents=True, exist_ok=True)
 
+        # Load session polygons once and retain each zone's track state as the
+        # 1-FPS replay progresses. Entry alerts are persisted incrementally.
+        active_zones = []
+        zone_track_states: dict[str, dict[int, bool]] = {}
+        zone_records = db.scalars(
+            select(RestrictedZone)
+            .where(
+                RestrictedZone.session_id == session.id,
+                RestrictedZone.enabled.is_(True),
+            )
+        ).all()
+        for zone in zone_records:
+            try:
+                polygon = [
+                    (float(point["x"]), float(point["y"]))
+                    for point in json.loads(zone.polygon_json)
+                ]
+                monitored_class_ids = set(json.loads(zone.monitored_class_ids_json))
+                if len(polygon) < 3 or not monitored_class_ids:
+                    continue
+            except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+                log_event(
+                    "zone.monitoring.skipped",
+                    "Restricted zone has invalid polygon or class configuration",
+                    level=logging.WARNING,
+                    session_id=session.id,
+                    zone_id=zone.id,
+                )
+                continue
+            active_zones.append((zone, polygon, monitored_class_ids))
+            zone_track_states[zone.id] = {}
+
+        live_security_events = 0
+
         for sampled in iter_sampled_frames(
             source_path,
             interval_seconds=session.sample_interval_seconds,
@@ -296,11 +338,59 @@ def process_surveillance_session(
             db.add(record)
             db.flush()
             index_frame_record(db, record, detection_payloads)
+
+            frame_events = 0
+            for zone, polygon, monitored_class_ids in active_zones:
+                candidates = find_zone_entry_events(
+                    records=[record],
+                    polygon=polygon,
+                    image_width=video.width,
+                    image_height=video.height,
+                    monitored_class_ids=monitored_class_ids,
+                    last_inside_by_track=zone_track_states[zone.id],
+                )
+                for item in candidates:
+                    db.add(SecurityEvent(
+                        session_id=session.id,
+                        zone_id=zone.id,
+                        track_id=item["track_id"],
+                        event_type=item["event_type"],
+                        severity=zone.severity,
+                        entry_frame_index=item["entry_frame_index"],
+                        entry_timestamp_seconds=item["entry_timestamp_seconds"],
+                        observed_class_id=item["observed_class_id"],
+                        observed_label=item["observed_label"],
+                        consensus_class_id=item["consensus_class_id"],
+                        consensus_label=item["consensus_label"],
+                        confidence=item["confidence"],
+                        bbox_json=json.dumps(item["bounding_box"]),
+                    ))
+                    frame_events += 1
+                    log_event(
+                        "security.alert.created",
+                        "Restricted-zone entry detected during live video analysis",
+                        session_id=session.id,
+                        zone_id=zone.id,
+                        zone_name=zone.name,
+                        track_id=item["track_id"],
+                        severity=zone.severity,
+                        video_timestamp_seconds=item["entry_timestamp_seconds"],
+                        frame_index=item["entry_frame_index"],
+                        observed_label=item["observed_label"],
+                    )
+
+            live_security_events += frame_events
             session.sampled_frames_count += 1
             session.detections_count += len(detections)
 
-            if session.sampled_frames_count % 50 == 0:
+            # When zones are active, commit each sampled frame so newly raised
+            # alerts become visible to the dashboard during ongoing processing.
+            should_commit = bool(active_zones) or session.sampled_frames_count % 50 == 0
+            if should_commit:
                 db.commit()
+
+            if session.sampled_frames_count % 50 == 0:
+
                 log_event(
                     "session.processing.progress",
                     "Surveillance replay progress checkpoint",
@@ -328,6 +418,11 @@ def process_surveillance_session(
                 "sampled_frames_count": session.sampled_frames_count,
                 "detections_count": session.detections_count,
                 "detector_enabled": session.detector_enabled,
+                "security_events_count": db.scalar(
+                    select(func.count()).select_from(SecurityEvent).where(
+                        SecurityEvent.session_id == session.id
+                    )
+                ) or 0,
             },
         )
         db.commit()
