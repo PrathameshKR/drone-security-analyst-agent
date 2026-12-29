@@ -221,6 +221,8 @@ export default function App() {
     [videos, selectedVideoId],
   );
   const activeVideoSession = session?.video_id === selectedVideo?.id ? session : null;
+  const showSessionZones = Boolean(activeVideoSession && zones.length > 0);
+  const displayedZones: Array<RestrictedZone | VideoRestrictedZone> = showSessionZones ? zones : videoZones;
   const activeTelemetry = useMemo(() => {
     if (!telemetrySamples.length) return null;
     return telemetrySamples.reduce((closest, sample) =>
@@ -292,7 +294,7 @@ export default function App() {
       setTelemetrySamples(telemetryResult);
       setVideoSummary(summaryResult);
       setSelectedZoneId((current) =>
-        zoneResult.some((zone) => zone.id === current) ? current : (zoneResult[0]?.id || "")
+        zoneResult.some((zone) => zone.id === current) ? current : (zoneResult[0]?.id || current)
       );
       setSelectedTrack(null);
       setFrameSearchResults(null);
@@ -385,7 +387,7 @@ export default function App() {
     if (!ctx) return;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-    const visibleZones = activeVideoSession ? zones : videoZones;
+    const visibleZones = showSessionZones ? zones : videoZones;
     for (const zone of visibleZones) {
       if (!zone.enabled || zone.polygon.length < 3) continue;
       ctx.beginPath();
@@ -1253,7 +1255,7 @@ export default function App() {
                   <section className="panel">
                     <div className="panel-heading">
                       <div><span className="eyebrow">RULE ENGINE</span><h2>Restricted-zone configuration</h2></div>
-                      <span className="count-pill">{activeVideoSession ? zones.length : videoZones.length} zones</span>
+                      <span className="count-pill">{displayedZones.length} zones</span>
                     </div>
                     <div className="zone-editor">
                       <div className="zone-editor-intro"><MapPin size={17} /><span>Draw and save polygons against the selected source video before analysis. Saved zones remain attached to that video and are automatically copied into every new replay session.</span></div>
@@ -1271,14 +1273,12 @@ export default function App() {
                         <button className="button primary" onClick={saveZone} disabled={!selectedVideo || zonePoints.length < 3}><Check size={15} /> Save polygon ({zonePoints.length})</button>
                         {drawMode && <button className="icon-button" title="Undo point" onClick={() => setZonePoints((points) => points.slice(0, -1))}><X size={15} /></button>}
                       </div>
-                      {(activeVideoSession ? zones.length : videoZones.length) > 0 && (
+                      {displayedZones.length > 0 && (
                         <div className="zone-select-row">
                           <select value={selectedZoneId} onChange={(e) => setSelectedZoneId(e.target.value)} aria-label="Select restricted zone">
-                            {activeVideoSession
-                              ? zones.map((zone) => <option key={zone.id} value={zone.id}>{zone.name} · {zone.severity}</option>)
-                              : videoZones.map((zone) => <option key={zone.id} value={zone.id}>{zone.name} · {zone.severity}</option>)}
+                            {displayedZones.map((zone) => <option key={zone.id} value={zone.id}>{zone.name} · {zone.severity}</option>)}
                           </select>
-                          {activeVideoSession && <button className="button secondary" onClick={evaluateZone} disabled={activeVideoSession.status !== "completed"}>Evaluate replay</button>}
+                          {showSessionZones && activeVideoSession && <button className="button secondary" onClick={evaluateZone} disabled={activeVideoSession.status !== "completed"}>Evaluate replay</button>}
                         </div>
                       )}
                       <div className="zone-footnote">
