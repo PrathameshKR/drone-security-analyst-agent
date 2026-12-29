@@ -7,6 +7,7 @@ class Settings(BaseSettings):
     app_name: str = "Drone Security Analyst Agent"
     app_env: str = "development"
     log_level: str = "INFO"
+    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
     model_path: str | None = None
     model_input_size: int = 640
