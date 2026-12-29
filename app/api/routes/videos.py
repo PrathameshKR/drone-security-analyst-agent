@@ -1,3 +1,4 @@
+import logging
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
@@ -5,6 +6,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
+from app.core.observability import log_event
 from app.db.models import VideoAsset
 from app.services.audit import record_audit
 from app.db.session import get_db
@@ -25,20 +27,51 @@ async def upload_video(
 ) -> VideoAsset:
     """Upload a video and register it in the reusable video library."""
     relative_path: str | None = None
+    log_event(
+        "video.upload.started",
+        "Video upload request received",
+        filename=(file.filename or "uploaded-video")[:255],
+        content_type=file.content_type,
+    )
     try:
         video_id, relative_path, size_bytes = await save_uploaded_video(file)
         stored_path = resolve_media_path(relative_path)
         metadata = inspect_video(stored_path)
+        log_event(
+            "video.upload.inspected",
+            "Uploaded video was written and metadata inspected",
+            video_id=video_id,
+            file_size_bytes=size_bytes,
+            width=metadata["width"],
+            height=metadata["height"],
+            duration_seconds=metadata["duration_seconds"],
+        )
     except ValueError as exc:
+        log_event(
+            "video.upload.rejected",
+            "Video upload failed validation",
+            level=logging.WARNING,
+            filename=(file.filename or "uploaded-video")[:255],
+            error=str(exc)[:1000],
+        )
         if relative_path is not None:
             resolve_media_path(relative_path).unlink(missing_ok=True)
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
+        log_event(
+            "video.upload.processing_failed",
+            "Video upload could not be stored or inspected",
+            level=logging.ERROR,
+            filename=(file.filename or "uploaded-video")[:255],
+            error_type=type(exc).__name__,
+            error=str(exc)[:1500],
+        )
+        logging.getLogger("drone_agent").exception("Video upload processing failed")
         if relative_path is not None:
             resolve_media_path(relative_path).unlink(missing_ok=True)
         raise HTTPException(
-            status_code=422,
-            detail=f"Could not process upload: {exc}",
+            status_code=500,
+            detail="Video file processing failed. Check backend logs using the X-Correlation-ID.",
         ) from exc
 
     safe_filename = (
@@ -74,11 +107,30 @@ async def upload_video(
         db.refresh(video)
     except Exception as exc:
         db.rollback()
+        log_event(
+            "video.upload.database_failed",
+            "Video file was inspected but its database transaction failed",
+            level=logging.ERROR,
+            video_id=video.id,
+            error_type=type(exc).__name__,
+            error=str(exc)[:1500],
+        )
+        logging.getLogger("drone_agent").exception(
+            "Could not commit uploaded video metadata and audit record"
+        )
         stored_path.unlink(missing_ok=True)
         raise HTTPException(
             status_code=500,
-            detail="Could not save video metadata",
+            detail="Could not save video metadata. Check backend logs using the X-Correlation-ID.",
         ) from exc
+    log_event(
+        "video.upload.completed",
+        "Video uploaded and registered successfully",
+        video_id=video.id,
+        file_size_bytes=video.file_size_bytes,
+        width=video.width,
+        height=video.height,
+    )
     return video
 
 
