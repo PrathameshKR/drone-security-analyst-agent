@@ -72,7 +72,16 @@ def find_zone_entry_events(
             class_id = detection.get("class_id")
             if not isinstance(track_id, int) or not isinstance(class_id, int):
                 continue
-            if class_id not in monitored_class_ids:
+
+            consensus_class_id = detection.get("consensus_class_id")
+            consensus_is_confirmed = (
+                detection.get("class_consensus_status") == "confirmed"
+                and isinstance(consensus_class_id, int)
+            )
+            evaluated_class_id = (
+                consensus_class_id if consensus_is_confirmed else class_id
+            )
+            if evaluated_class_id not in monitored_class_ids:
                 continue
 
             try:
