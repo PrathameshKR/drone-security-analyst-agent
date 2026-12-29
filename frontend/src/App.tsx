@@ -784,88 +784,7 @@ export default function App() {
                 <>
 
 
-                  <div className="review-grid">
-                    <section className="panel video-library">
-                      <div className="panel-heading">
-                        <div><span className="eyebrow">SOURCE ASSETS</span><h2>Video library</h2></div>
-                        <span className="count-pill">{videos.length}</span>
-                      </div>
-                      {videos.length === 0 ? (
-                        <div className="empty-state compact"><FolderOpen size={26} /><strong>No videos uploaded</strong><span>Add a recording to start a replay.</span></div>
-                      ) : (
-                        <div className="video-list">
-                          {videos.map((video) => (
-                            <div key={video.id} className={`video-card ${video.id === selectedVideoId ? "selected" : ""}`}>
-                              <button className="video-card-select" onClick={() => setSelectedVideoId(video.id)}>
-                                <span className="video-thumb"><Film size={18} /></span>
-                                <span className="video-meta">
-                                  <strong title={video.original_filename}>{video.original_filename}</strong>
-                                  <span>{video.width} × {video.height} · {fmtTime(video.duration_seconds)} · {fmtBytes(video.file_size_bytes)}</span>
-                                </span>
-                                {video.id === selectedVideoId && <span className="selection-dot" />}
-                              </button>
-                              <button
-                                className="video-delete-button"
-                                title={`Delete ${video.original_filename}`}
-                                aria-label={`Delete ${video.original_filename}`}
-                                onClick={() => setVideoToDelete(video)}
-                                disabled={deletingVideoId === video.id}
-                              >
-                                {deletingVideoId === video.id ? <Loader2 size={15} className="spin" /> : <Trash2 size={15} />}
-                              </button>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                      {selectedVideo && (
-                        <div className="session-create">
-                          <div className="small-label">SELECTED SOURCE</div>
-                          <strong>{selectedVideo.original_filename}</strong>
-                          <label className="telemetry-toggle">
-                            <input
-                              type="checkbox"
-                              checked={simulateTelemetry}
-                              onChange={(event) => setSimulateTelemetry(event.target.checked)}
-                            />
-                            <span><Activity size={15} /> Add simulated drone telemetry</span>
-                          </label>
-                          {simulateTelemetry && (
-                            <div className="telemetry-config">
-                              <div className="telemetry-config-heading">
-                                <span>SIMULATED FLIGHT PATH</span>
-                                <span>Video-relative time</span>
-                              </div>
-                              <div className="telemetry-fields">
-                                <label>Start latitude
-                                  <input type="number" min="-90" max="90" step="0.000001" value={telemetryLatitude} onChange={(event) => setTelemetryLatitude(event.target.value)} />
-                                </label>
-                                <label>Start longitude
-                                  <input type="number" min="-180" max="180" step="0.000001" value={telemetryLongitude} onChange={(event) => setTelemetryLongitude(event.target.value)} />
-                                </label>
-                                <label>Altitude (m)
-                                  <input type="number" min="0" max="5000" step="1" value={telemetryAltitude} onChange={(event) => setTelemetryAltitude(event.target.value)} />
-                                </label>
-                                <label>Speed (m/s)
-                                  <input type="number" min="0" max="100" step="0.1" value={telemetrySpeed} onChange={(event) => setTelemetrySpeed(event.target.value)} />
-                                </label>
-                                <label>Heading (°)
-                                  <input type="number" min="0" max="359.99" step="1" value={telemetryHeading} onChange={(event) => setTelemetryHeading(event.target.value)} />
-                                </label>
-                                <label>Telemetry interval (s)
-                                  <input type="number" min="1" max="60" step="1" value={telemetryInterval} onChange={(event) => setTelemetryInterval(event.target.value)} />
-                                </label>
-                              </div>
-                              <p>Creates a straight-line simulated route from the starting coordinate. These values are synthetic, not live drone GPS.</p>
-                            </div>
-                          )}
-                          <button className="button primary full" onClick={analyzeVideo} disabled={processing || !selectedVideo}>
-                            {processing ? <Loader2 size={15} className="spin" /> : <Play size={15} />}
-                            {processing ? "Starting analysis…" : "Analyze"}
-                          </button>
-                        </div>
-                      )}
-                    </section>
-
+                  <div className="overview-workspace">
                     <section className="panel replay-panel">
                       <div className="panel-heading replay-heading">
                         <div><span className="eyebrow">VIDEO EVIDENCE</span><h2>Replay player</h2></div>
@@ -878,23 +797,7 @@ export default function App() {
                           {session && <span className={`status-chip ${statusClass(session.status)}`}>{session.status}</span>}
                         </div>
                       </div>
-                  <section className="panel timeline-panel replay-timeline-panel">
-                    <div className="panel-heading">
-                      <div><span className="eyebrow">SOURCE TIMECODE</span><h2>Evidence timeline</h2></div>
-                      <span className="muted small">{frames.length} indexed frames · {events.length} event markers</span>
-                    </div>
-                    <div className="timeline-ruler">
-                      {frames.length ? frames.map((frame) => {
-                        const hasEvents = events.some((item) => item.entry_frame_index === frame.frame_index);
-                        return (
-                          <button key={frame.id} className={`timeline-mark ${hasEvents ? "event-mark" : ""} ${activeFrame?.id === frame.id ? "current" : ""}`} title={`Frame ${frame.frame_index} · ${fmtTime(frame.video_timestamp_seconds)}`} onClick={() => seekTo(frame.video_timestamp_seconds)}>
-                            <span className="mark-line" /><span className="mark-dot" />
-                            <span className="mark-label">{fmtTime(frame.video_timestamp_seconds)}</span>
-                          </button>
-                        );
-                      }) : <div className="timeline-empty">Process a replay to populate frame timestamps.</div>}
-                    </div>
-                  </section>
+                  
                       {selectedVideo ? (
                         <div className="player-evidence-layout">
                           <div className="player-media-column">
@@ -1022,9 +925,106 @@ export default function App() {
                       )}
                       {session?.status === "failed" && <div className="alert error inline-alert">{session.error_message || "Replay processing failed."}</div>}
                     </section>
+                    <div className="overview-side-column">
+                      <section className="panel video-library">
+                      <div className="panel-heading">
+                        <div><span className="eyebrow">SOURCE ASSETS</span><h2>Video library</h2></div>
+                        <span className="count-pill">{videos.length}</span>
+                      </div>
+                      {videos.length === 0 ? (
+                        <div className="empty-state compact"><FolderOpen size={26} /><strong>No videos uploaded</strong><span>Add a recording to start a replay.</span></div>
+                      ) : (
+                        <div className="video-list">
+                          {videos.map((video) => (
+                            <div key={video.id} className={`video-card ${video.id === selectedVideoId ? "selected" : ""}`}>
+                              <button className="video-card-select" onClick={() => setSelectedVideoId(video.id)}>
+                                <span className="video-thumb"><Film size={18} /></span>
+                                <span className="video-meta">
+                                  <strong title={video.original_filename}>{video.original_filename}</strong>
+                                  <span>{video.width} × {video.height} · {fmtTime(video.duration_seconds)} · {fmtBytes(video.file_size_bytes)}</span>
+                                </span>
+                                {video.id === selectedVideoId && <span className="selection-dot" />}
+                              </button>
+                              <button
+                                className="video-delete-button"
+                                title={`Delete ${video.original_filename}`}
+                                aria-label={`Delete ${video.original_filename}`}
+                                onClick={() => setVideoToDelete(video)}
+                                disabled={deletingVideoId === video.id}
+                              >
+                                {deletingVideoId === video.id ? <Loader2 size={15} className="spin" /> : <Trash2 size={15} />}
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {selectedVideo && (
+                        <div className="session-create">
+                          <div className="small-label">SELECTED SOURCE</div>
+                          <strong>{selectedVideo.original_filename}</strong>
+                          <label className="telemetry-toggle">
+                            <input
+                              type="checkbox"
+                              checked={simulateTelemetry}
+                              onChange={(event) => setSimulateTelemetry(event.target.checked)}
+                            />
+                            <span><Activity size={15} /> Add simulated drone telemetry</span>
+                          </label>
+                          {simulateTelemetry && (
+                            <div className="telemetry-config">
+                              <div className="telemetry-config-heading">
+                                <span>SIMULATED FLIGHT PATH</span>
+                                <span>Video-relative time</span>
+                              </div>
+                              <div className="telemetry-fields">
+                                <label>Start latitude
+                                  <input type="number" min="-90" max="90" step="0.000001" value={telemetryLatitude} onChange={(event) => setTelemetryLatitude(event.target.value)} />
+                                </label>
+                                <label>Start longitude
+                                  <input type="number" min="-180" max="180" step="0.000001" value={telemetryLongitude} onChange={(event) => setTelemetryLongitude(event.target.value)} />
+                                </label>
+                                <label>Altitude (m)
+                                  <input type="number" min="0" max="5000" step="1" value={telemetryAltitude} onChange={(event) => setTelemetryAltitude(event.target.value)} />
+                                </label>
+                                <label>Speed (m/s)
+                                  <input type="number" min="0" max="100" step="0.1" value={telemetrySpeed} onChange={(event) => setTelemetrySpeed(event.target.value)} />
+                                </label>
+                                <label>Heading (°)
+                                  <input type="number" min="0" max="359.99" step="1" value={telemetryHeading} onChange={(event) => setTelemetryHeading(event.target.value)} />
+                                </label>
+                                <label>Telemetry interval (s)
+                                  <input type="number" min="1" max="60" step="1" value={telemetryInterval} onChange={(event) => setTelemetryInterval(event.target.value)} />
+                                </label>
+                              </div>
+                              <p>Creates a straight-line simulated route from the starting coordinate. These values are synthetic, not live drone GPS.</p>
+                            </div>
+                          )}
+                          <button className="button primary full" onClick={analyzeVideo} disabled={processing || !selectedVideo}>
+                            {processing ? <Loader2 size={15} className="spin" /> : <Play size={15} />}
+                            {processing ? "Starting analysis…" : "Analyze"}
+                          </button>
+                        </div>
+                      )}
+                    </section>
+                      <section className="panel timeline-panel overview-timeline-panel">
+                    <div className="panel-heading">
+                      <div><span className="eyebrow">SOURCE TIMECODE</span><h2>Evidence timeline</h2></div>
+                      <span className="muted small">{frames.length} indexed frames · {events.length} event markers</span>
+                    </div>
+                    <div className="timeline-ruler">
+                      {frames.length ? frames.map((frame) => {
+                        const hasEvents = events.some((item) => item.entry_frame_index === frame.frame_index);
+                        return (
+                          <button key={frame.id} className={`timeline-mark ${hasEvents ? "event-mark" : ""} ${activeFrame?.id === frame.id ? "current" : ""}`} title={`Frame ${frame.frame_index} · ${fmtTime(frame.video_timestamp_seconds)}`} onClick={() => seekTo(frame.video_timestamp_seconds)}>
+                            <span className="mark-line" /><span className="mark-dot" />
+                            <span className="mark-label">{fmtTime(frame.video_timestamp_seconds)}</span>
+                          </button>
+                        );
+                      }) : <div className="timeline-empty">Process a replay to populate frame timestamps.</div>}
+                    </div>
+                  </section>
+                    </div>
                   </div>
-
-
 
                   <section className="panel frame-search-panel">
                     <div className="panel-heading">
