@@ -2,6 +2,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from app.api.routes.events import router as events_router
 from app.api.routes.health import router as health_router
 from app.api.routes.sessions import router as sessions_router
 from app.api.routes.system import router as system_router
@@ -31,6 +32,7 @@ app.include_router(health_router, tags=["health"])
 app.include_router(system_router, prefix="/api/v1", tags=["system"])
 app.include_router(videos_router, prefix="/api/v1", tags=["video library"])
 app.include_router(sessions_router, prefix="/api/v1", tags=["surveillance sessions"])
+app.include_router(events_router, prefix="/api/v1", tags=["security events"])
 
 
 @app.get("/", tags=["root"])
