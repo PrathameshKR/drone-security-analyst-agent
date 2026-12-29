@@ -11,6 +11,7 @@ A CPU-first, tool-using AI agent for analysing prerecorded drone surveillance vi
 - **Security rules:** deterministic restricted-zone intrusion detection on stored object tracks
 - **Agent:** Gemini API for instruction parsing, tool selection, evidence interpretation, and investigation Q&A
 - **Persistence:** SQLite locally; PostgreSQL when `DATABASE_URL` is configured
+- **Observability:** JSON operational logs on stdout, request correlation IDs, and queryable database audit records
 - **Media:** local media directory in development; persistent disk or object storage in deployment
 
 The replay processor is separate from the agent reasoning loop. It processes frames and emits structured observations; the agent invokes tools over those observations. Gemini is not called once per frame.
@@ -56,6 +57,17 @@ Restricted zones are defined as polygons with normalized coordinates in the sour
 - `GET /api/v1/sessions/{session_id}/events` lists generated security events.
 
 Missing detections do not imply that an object exited a zone. Repeated evaluation is idempotent for the same zone, track and entry frame. The rule is deterministic and CPU-only; it does not infer intent or identify people.
+
+### Operational logging and audit search
+
+Application runtime logs are emitted as one JSON object per line. HTTP requests receive or generate an `X-Correlation-ID`; the same ID is returned in the response header and propagated into replay processing. Logs include event names, component context, status, and durations without recording authorization headers or API keys.
+
+Important lifecycle and user actions are also persisted in the `audit_logs` table. This is a separate, durable audit trail rather than a replacement for stdout logs. It currently records video uploads, session creation/queueing, replay start/completion/failure, restricted-zone creation, and zone evaluations.
+
+- `GET /api/v1/logs` supports filters for `session_id`, `correlation_id`, `component`, `action`, `level`, `status`, `since`, `until`, and text query `q`.
+- Results are ordered newest first and paginated with `limit` and `offset`.
+- Composite database indexes cover session/time, component/time, action/time, severity/time, and correlation ID lookups. Frame and security-event timelines have matching session/time indexes.
+- The initial `q` search is bounded substring matching for portability across SQLite and PostgreSQL. PostgreSQL full-text search is a later optimization, not claimed as implemented yet.
 
 ### Object track history
 
@@ -141,6 +153,7 @@ All video and session endpoints are under `/api/v1`.
 | GET | `/sessions/{session_id}/zones` | List restricted zones |
 | POST | `/sessions/{session_id}/zones/{zone_id}/evaluate` | Evaluate intrusion events for a completed session |
 | GET | `/sessions/{session_id}/events` | List generated security events |
+| GET | `/logs` | Filter and search persisted audit records |
 | GET | `/sessions/{session_id}/frames/{frame_index}/thumbnail` | Retrieve an evidence thumbnail |
 
 ## Session workflow
