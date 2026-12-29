@@ -261,7 +261,7 @@ def run_investigation(
 
             failure_stage = "append_function_responses"
             history.append(
-                types.Content(role="tool", parts=function_response_parts)
+                types.Content(role="user", parts=function_response_parts)
             )
         else:
             answer = (
