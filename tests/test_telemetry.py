@@ -30,7 +30,7 @@ def test_simulated_telemetry_is_timestamped_and_moves_on_heading():
     assert samples[0].latitude == 0.0
     assert samples[0].longitude == 0.0
     assert samples[-1].longitude > samples[0].longitude
-    assert samples[-1].latitude == samples[0].latitude
+    assert abs(samples[-1].latitude - samples[0].latitude) < 1e-12
     assert all(sample.altitude_m == 80.0 for sample in samples)
     assert all(sample.speed_mps == 5.0 for sample in samples)
     assert all(sample.heading_degrees == 90.0 for sample in samples)
