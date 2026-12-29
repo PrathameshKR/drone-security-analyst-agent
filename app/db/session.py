@@ -1,7 +1,7 @@
 from collections.abc import Generator
 from pathlib import Path
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import settings
@@ -39,6 +39,19 @@ def init_db() -> None:
     from app.db import models  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
+
+    # Lightweight compatibility migration for local SQLite and PostgreSQL
+    # databases created before semantic telemetry checkpoints were introduced.
+    telemetry_columns = {
+        column["name"]
+        for column in inspect(engine).get_columns("telemetry_samples")
+    }
+    if "location_label" not in telemetry_columns:
+        with engine.begin() as connection:
+            connection.execute(
+                text("ALTER TABLE telemetry_samples ADD COLUMN location_label VARCHAR(80)")
+            )
+
     # create_all skips indexes when a table already exists; create declared
     # indexes explicitly so existing local databases gain the new query paths.
     for table in Base.metadata.tables.values():
