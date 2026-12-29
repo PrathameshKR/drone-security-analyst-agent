@@ -35,11 +35,13 @@ The pretrained COCO model is a general-purpose baseline, not an aerial/drone-spe
 
 ### Tracking
 
-The tracker is class-aware and CPU-only. For each track, it estimates a smoothed constant velocity from consecutive bounding boxes and predicts the next box using the actual video-relative timestamp. Association combines predicted-box IoU with normalized center displacement and uses global Hungarian assignment rather than greedy pair selection.
+The tracker is CPU-only. For each track, it estimates a smoothed constant velocity from consecutive bounding boxes and predicts the next box using the actual video-relative timestamp. Association combines predicted-box IoU with normalized center displacement and uses global Hungarian assignment rather than greedy pair selection.
 
-Tracks are strictly gated by detector class ID. This prevents a track from silently switching between person, car, motorcycle, or another COCO category. A temporary detector class change can therefore create a new track; class stabilization is a separate future improvement and must not be inferred from geometry alone.
+Raw YOLO class predictions are always preserved in `class_id` and `label`. To handle occasional confusion among visually similar vehicle classes, cross-class association is permitted only within the COCO vehicle family (bicycle, car, motorcycle, bus, truck), and only when predicted-box overlap and center displacement satisfy stricter gates. Person-to-vehicle association remains prohibited.
 
-Track retention is bounded by both missed sampled frames and elapsed source-video time. This is geometric tracking, not appearance-based re-identification: two visually similar objects may still be confused, and fast motion, occlusion, or missed detections can still fragment IDs. The tracker does not establish a person's identity.
+Each track maintains a confidence-weighted, decayed class history. The output includes `consensus_class_id`, `consensus_label`, `class_consensus`, `class_observation_count`, and `class_consensus_status`. Consensus requires repeated evidence; changing an already confirmed class requires a stronger threshold (hysteresis). These fields are track-level interpretation metadata and never overwrite the raw per-frame detector result.
+
+Track retention is bounded by both missed sampled frames and elapsed source-video time. This is geometric tracking, not appearance-based re-identification: visually similar objects may still be confused, and fast motion, occlusion, or missed detections can still fragment IDs. The tracker does not establish a person's identity.
 
 ## Export the model (one-time setup)
 
