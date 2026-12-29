@@ -107,7 +107,8 @@ type VideoRestrictedZone = {
 type TelemetrySample = {
   id: number; session_id: string; video_timestamp_seconds: number;
   latitude: number; longitude: number; altitude_m: number;
-  speed_mps: number; heading_degrees: number; source: string;
+  speed_mps: number; heading_degrees: number;
+  location_label: string | null; source: string;
 };
 type VideoAnalysisSummary = {
   session_id: string;
@@ -183,6 +184,7 @@ export default function App() {
   const [telemetrySpeed, setTelemetrySpeed] = useState("5");
   const [telemetryHeading, setTelemetryHeading] = useState("90");
   const [telemetryInterval, setTelemetryInterval] = useState("1");
+  const [telemetryLocations, setTelemetryLocations] = useState("Main gate, Garage, North perimeter, Loading bay");
   const [selectedZoneId, setSelectedZoneId] = useState("");
   const [selectedTrack, setSelectedTrack] = useState<TrackHistory | null>(null);
   const [frameSearchTime, setFrameSearchTime] = useState("");
@@ -545,6 +547,7 @@ export default function App() {
           speed_mps: number;
           heading_degrees: number;
           sample_interval_seconds: number;
+          location_labels: string[];
         };
       } = { sample_interval_seconds: 1 };
 
@@ -555,6 +558,16 @@ export default function App() {
         const speed = Number(telemetrySpeed);
         const heading = Number(telemetryHeading);
         const interval = Number(telemetryInterval);
+        const locationLabels = telemetryLocations
+          .split(",")
+          .map((label) => label.trim())
+          .filter(Boolean);
+        if (
+          locationLabels.length < 1 || locationLabels.length > 12 ||
+          new Set(locationLabels.map((label) => label.toLocaleLowerCase())).size !== locationLabels.length
+        ) {
+          throw new Error("Enter 1–12 unique property checkpoint names, separated by commas.");
+        }
         if (
           !Number.isFinite(latitude) || latitude < -90 || latitude > 90 ||
           !Number.isFinite(longitude) || longitude < -180 || longitude > 180 ||
@@ -572,6 +585,7 @@ export default function App() {
           speed_mps: speed,
           heading_degrees: heading,
           sample_interval_seconds: interval,
+          location_labels: locationLabels,
         };
       }
 
@@ -1045,6 +1059,7 @@ export default function App() {
                             <span>{fmtTime(activeTelemetry.video_timestamp_seconds)} video time</span>
                           </div>
                           <div className="telemetry-readout-grid">
+                            <div><span>PROPERTY LOCATION</span><strong>{activeTelemetry.location_label || "Unlabelled"}</strong></div>
                             <div><span>LATITUDE</span><strong>{activeTelemetry.latitude.toFixed(6)}°</strong></div>
                             <div><span>LONGITUDE</span><strong>{activeTelemetry.longitude.toFixed(6)}°</strong></div>
                             <div><span>ALTITUDE</span><strong>{activeTelemetry.altitude_m.toFixed(1)} m</strong></div>
@@ -1123,6 +1138,9 @@ export default function App() {
                                 <span>Video-relative time</span>
                               </div>
                               <div className="telemetry-fields">
+                                <label className="telemetry-locations-field">Property checkpoints (in patrol order)
+                                  <input type="text" value={telemetryLocations} onChange={(event) => setTelemetryLocations(event.target.value)} placeholder="Main gate, Garage, North perimeter" />
+                                </label>
                                 <label>Start latitude
                                   <input type="number" min="-90" max="90" step="0.000001" value={telemetryLatitude} onChange={(event) => setTelemetryLatitude(event.target.value)} />
                                 </label>
@@ -1142,7 +1160,7 @@ export default function App() {
                                   <input type="number" min="1" max="60" step="1" value={telemetryInterval} onChange={(event) => setTelemetryInterval(event.target.value)} />
                                 </label>
                               </div>
-                              <p>Creates a straight-line simulated route from the starting coordinate. These values are synthetic, not live drone GPS.</p>
+                              <p>Generates timestamped GPS-style samples and assigns these named checkpoints in order across the video timeline. Checkpoint labels and coordinates are synthetic scenario data, not live GPS or real geofences.</p>
                             </div>
                           )}
                           <button className="button primary full" onClick={analyzeVideo} disabled={processing || !selectedVideo}>
