@@ -7,7 +7,8 @@ A CPU-first, tool-using AI agent for analysing prerecorded drone surveillance vi
 - **API:** FastAPI
 - **Video processing:** OpenCV; sample at 1 frame per second using video-relative timestamps
 - **Detection:** YOLO11n exported to ONNX, executed with OpenCV DNN on CPU
-- **Tracking:** class-aware, timestamp-aware motion tracker with global Hungarian assignment
+- **Tracking:** timestamp-aware motion tracker with vehicle-class consensus and global Hungarian assignment
+- **Security rules:** deterministic restricted-zone intrusion detection on stored object tracks
 - **Agent:** Gemini API for instruction parsing, tool selection, evidence interpretation, and investigation Q&A
 - **Persistence:** SQLite locally; PostgreSQL when `DATABASE_URL` is configured
 - **Media:** local media directory in development; persistent disk or object storage in deployment
@@ -45,6 +46,17 @@ Track retention is bounded by both missed sampled frames and elapsed source-vide
 
 
 
+### Restricted-zone intrusion events
+
+Restricted zones are defined as polygons with normalized coordinates in the source frame (`x` and `y` between 0 and 1). They are attached to a surveillance session and can be created after replay processing. The evaluator scans stored detections retrospectively, computes each tracked object's bounding-box center, and emits an event on an outside-to-inside transition.
+
+- `POST /api/v1/sessions/{session_id}/zones` creates a zone.
+- `GET /api/v1/sessions/{session_id}/zones` lists the session zones.
+- `POST /api/v1/sessions/{session_id}/zones/{zone_id}/evaluate` evaluates a completed session.
+- `GET /api/v1/sessions/{session_id}/events` lists generated security events.
+
+Missing detections do not imply that an object exited a zone. Repeated evaluation is idempotent for the same zone, track and entry frame. The rule is deterministic and CPU-only; it does not infer intent or identify people.
+
 ### Object track history
 
 Track histories are aggregated from the stored per-frame detections; no duplicate track table is required for the current prototype. The API exposes:
@@ -53,7 +65,8 @@ Track histories are aggregated from the stored per-frame detections; no duplicat
 - `GET /api/v1/sessions/{session_id}/tracks/{track_id}` for chronological observations, including the original YOLO class, confidence, bounding box, and the class consensus recorded at that point.
 
 Track summaries report first/last observed source timestamps, observation counts, raw class counts, and the latest confirmed track-level consensus. Earlier frame observations intentionally retain the consensus known when that frame was processed; the history endpoint combines them so consumers can reason over the complete track. This is a read-time aggregation over stored frame records and is suitable for current session sizes; larger deployments may materialize track histories into dedicated indexed tables.
-\n## Export the model (one-time setup)
+
+## Export the model (one-time setup)
 
 Use a development machine with internet access. The exporter downloads the pretrained `yolo11n.pt` checkpoint if it is not already available, then produces the ONNX file.
 
@@ -121,7 +134,13 @@ All video and session endpoints are under `/api/v1`.
 | GET | `/videos/{video_id}/sessions` | List a video's sessions |
 | GET | `/sessions/{session_id}` | Get session status and counters |
 | POST | `/sessions/{session_id}/process` | Start replay processing |
-| GET | `/sessions/{session_id}/frames` | List indexed frames and detections |\n| GET | `/sessions/{session_id}/tracks` | List session object-track summaries |\n| GET | `/sessions/{session_id}/tracks/{track_id}` | Retrieve a track's full observation history |
+| GET | `/sessions/{session_id}/frames` | List indexed frames and detections |
+| GET | `/sessions/{session_id}/tracks` | List session object-track summaries |
+| GET | `/sessions/{session_id}/tracks/{track_id}` | Retrieve a track's full observation history |
+| POST | `/sessions/{session_id}/zones` | Create a normalized polygon restricted zone |
+| GET | `/sessions/{session_id}/zones` | List restricted zones |
+| POST | `/sessions/{session_id}/zones/{zone_id}/evaluate` | Evaluate intrusion events for a completed session |
+| GET | `/sessions/{session_id}/events` | List generated security events |
 | GET | `/sessions/{session_id}/frames/{frame_index}/thumbnail` | Retrieve an evidence thumbnail |
 
 ## Session workflow
