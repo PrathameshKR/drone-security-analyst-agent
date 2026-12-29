@@ -12,6 +12,7 @@ from app.db.models import (
     SurveillanceSession,
 )
 from app.db.session import get_db
+from app.services.audit import record_audit
 from app.schemas.security_event import (
     RestrictedZoneCreate,
     RestrictedZoneRead,
@@ -88,6 +89,19 @@ def create_restricted_zone(
         enabled=payload.enabled,
     )
     db.add(zone)
+    record_audit(
+        db,
+        component="rules",
+        action="zone.created",
+        status="success",
+        message="Restricted zone created",
+        session_id=session_id,
+        context={
+            "zone_id": zone.id,
+            "zone_name": zone.name,
+            "monitored_class_ids": payload.monitored_class_ids,
+        },
+    )
     db.commit()
     db.refresh(zone)
     return _zone_read(zone)
@@ -184,6 +198,19 @@ def evaluate_restricted_zone(
         existing_keys.add(key)
         new_events += 1
 
+    record_audit(
+        db,
+        component="rules",
+        action="zone.evaluation.completed",
+        status="success",
+        message="Restricted-zone evaluation completed",
+        session_id=session_id,
+        context={
+            "zone_id": zone_id,
+            "evaluated_frames": len(records),
+            "new_events_count": new_events,
+        },
+    )
     db.commit()
     total_count = db.scalar(
         select(func.count())
