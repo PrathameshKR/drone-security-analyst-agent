@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, ty
 import {
   Activity, AlertTriangle, ArrowUpRight, Bot, Boxes, Check, ChevronDown,
   CircleDot, FileSearch, Film, FolderOpen, Loader2, MapPin,
-  PanelLeftClose, PanelLeftOpen, Play, RefreshCw, Search, Send, Shield, Trash2, Upload, Video, X,
+  PanelLeftClose, PanelLeftOpen, Play, RefreshCw, Search, Send, Shield, Sparkles, Trash2, Upload, Video, X,
 } from "lucide-react";
 import "./styles.css";
 
@@ -105,6 +105,15 @@ type TelemetrySample = {
   latitude: number; longitude: number; altitude_m: number;
   speed_mps: number; heading_degrees: number; source: string;
 };
+type VideoAnalysisSummary = {
+  session_id: string;
+  summary: string | null;
+  status: "not_started" | "pending" | "generating" | "ready" | "unavailable" | string;
+  model: string | null;
+  source_frames_count: number;
+  error_message: string | null;
+  generated_at: string | null;
+};
 type AgentResponse = {
   answer: string; model: string; session_id: string | null;
   tool_calls: Array<{ name: string; arguments: Record<string, unknown>; ok: boolean; error: string | null }>;
@@ -161,6 +170,7 @@ export default function App() {
   const [events, setEvents] = useState<SecurityEvent[]>([]);
   const [zones, setZones] = useState<RestrictedZone[]>([]);
   const [telemetrySamples, setTelemetrySamples] = useState<TelemetrySample[]>([]);
+  const [videoSummary, setVideoSummary] = useState<VideoAnalysisSummary | null>(null);
   const [simulateTelemetry, setSimulateTelemetry] = useState(false);
   const [telemetryLatitude, setTelemetryLatitude] = useState("18.5204");
   const [telemetryLongitude, setTelemetryLongitude] = useState("73.8567");
@@ -247,13 +257,14 @@ export default function App() {
   const loadSessionData = useCallback(async (sessionId: string) => {
     setLoadingReview(true);
     try {
-      const [sessionResult, frameResult, trackResult, eventResult, zoneResult, telemetryResult] = await Promise.all([
+      const [sessionResult, frameResult, trackResult, eventResult, zoneResult, telemetryResult, summaryResult] = await Promise.all([
         api<SurveillanceSession>(`/api/v1/sessions/${sessionId}`),
         api<FrameRecord[]>(`/api/v1/sessions/${sessionId}/frames?limit=500`),
         api<TrackSummary[]>(`/api/v1/sessions/${sessionId}/tracks?limit=200`),
         api<SecurityEvent[]>(`/api/v1/sessions/${sessionId}/events?limit=200`),
         api<RestrictedZone[]>(`/api/v1/sessions/${sessionId}/zones`),
         api<TelemetrySample[]>(`/api/v1/sessions/${sessionId}/telemetry`),
+        api<VideoAnalysisSummary>(`/api/v1/sessions/${sessionId}/summary`),
       ]);
       setSession(sessionResult);
       setFrames(frameResult);
@@ -261,6 +272,7 @@ export default function App() {
       setEvents(eventResult);
       setZones(zoneResult);
       setTelemetrySamples(telemetryResult);
+      setVideoSummary(summaryResult);
       setSelectedZoneId((current) =>
         zoneResult.some((zone) => zone.id === current) ? current : (zoneResult[0]?.id || "")
       );
@@ -294,7 +306,7 @@ export default function App() {
 
   useEffect(() => {
     if (!selectedSessionId) {
-      setSession(null); setFrames([]); setTracks([]); setEvents([]); setZones([]); setTelemetrySamples([]);
+      setSession(null); setFrames([]); setTracks([]); setEvents([]); setZones([]); setTelemetrySamples([]); setVideoSummary(null);
       return;
     }
     loadSessionData(selectedSessionId).catch((err: Error) => setError(err.message));
@@ -448,6 +460,7 @@ export default function App() {
 
   const analyzeVideo = async () => {
     if (!selectedVideo || processing) return;
+    setVideoSummary(null);
     setProcessing(true);
     setError("");
     setNotice("");
@@ -798,7 +811,30 @@ export default function App() {
                           {session && <span className={`status-chip ${statusClass(session.status)}`}>{session.status}</span>}
                         </div>
                       </div>
-                  
+
+                      {selectedVideo && (
+                        <div className="video-summary-card" aria-live="polite">
+                          <div className="video-summary-icon"><Sparkles size={16} /></div>
+                          <div className="video-summary-copy">
+                            <div className="video-summary-heading">AI VIDEO SUMMARY</div>
+                            {videoSummary?.status === "ready" && videoSummary.summary ? (
+                              <p>{videoSummary.summary}</p>
+                            ) : videoSummary?.status === "unavailable" ? (
+                              <p>Automatic summary unavailable. Configure GEMINI_API_KEY and check the backend logs, then analyze the video again.</p>
+                            ) : session && ["queued", "processing"].includes(session.status) ? (
+                              <p>Analyzing the sampled frames and preparing a one-line scene summary…</p>
+                            ) : session?.status === "completed" && videoSummary?.status === "not_started" ? (
+                              <p>This replay predates automatic summaries. Analyze the video again to generate one.</p>
+                            ) : (
+                              <p>A one-line visual summary will be generated automatically when analysis completes.</p>
+                            )}
+                          </div>
+                          {videoSummary?.status === "ready" && (
+                            <span className="video-summary-meta">GEMINI · {videoSummary.source_frames_count} FRAMES</span>
+                          )}
+                        </div>
+                      )}
+
                       {selectedVideo ? (
                         <div className="player-evidence-layout">
                           <div className="player-media-column">
