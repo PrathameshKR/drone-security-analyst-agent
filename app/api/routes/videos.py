@@ -1,10 +1,12 @@
+import json
 import logging
 import shutil
 from pathlib import Path
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
 from fastapi.responses import FileResponse
-from sqlalchemy import delete, desc, select, update
+from sqlalchemy import asc, delete, desc, select, update
 from sqlalchemy.orm import Session
 
 from app.core.observability import log_event
@@ -19,10 +21,12 @@ from app.db.models import (
     TelemetrySample,
     VideoAnalysisSummary,
     VideoAsset,
+    VideoRestrictedZone,
 )
 from app.services.audit import record_audit
 from app.db.session import get_db
 from app.schemas.video import VideoRead
+from app.schemas.video_zone import VideoRestrictedZoneCreate, VideoRestrictedZoneRead
 from app.services.video.storage import (
     inspect_video,
     media_root,
@@ -153,6 +157,105 @@ def list_videos(db: Session = Depends(get_db)) -> list[VideoAsset]:
     return list(db.scalars(statement).all())
 
 
+
+
+def _video_zone_read(zone: VideoRestrictedZone) -> VideoRestrictedZoneRead:
+    return VideoRestrictedZoneRead(
+        id=zone.id,
+        video_id=zone.video_id,
+        name=zone.name,
+        polygon=json.loads(zone.polygon_json),
+        monitored_class_ids=json.loads(zone.monitored_class_ids_json),
+        severity=zone.severity,
+        enabled=zone.enabled,
+        created_at=zone.created_at,
+    )
+
+
+@router.post(
+    "/videos/{video_id}/zones",
+    response_model=VideoRestrictedZoneRead,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_video_restricted_zone(
+    video_id: str,
+    payload: VideoRestrictedZoneCreate,
+    db: Session = Depends(get_db),
+) -> VideoRestrictedZoneRead:
+    """Save a reusable restricted-zone polygon before a replay session exists."""
+    video = db.get(VideoAsset, video_id)
+    if video is None:
+        raise HTTPException(status_code=404, detail="Video not found")
+
+    zone = VideoRestrictedZone(
+        id=str(uuid4()),
+        video_id=video_id,
+        name=payload.name,
+        polygon_json=json.dumps([point.model_dump() for point in payload.polygon]),
+        monitored_class_ids_json=json.dumps(payload.monitored_class_ids),
+        severity=payload.severity,
+        enabled=payload.enabled,
+    )
+    db.add(zone)
+    record_audit(
+        db,
+        component="rules",
+        action="video.zone.created",
+        status="success",
+        message="Reusable restricted zone saved for source video",
+        context={
+            "video_id": video_id,
+            "zone_id": zone.id,
+            "zone_name": zone.name,
+            "monitored_class_ids": payload.monitored_class_ids,
+        },
+    )
+    db.commit()
+    db.refresh(zone)
+    return _video_zone_read(zone)
+
+
+@router.get(
+    "/videos/{video_id}/zones",
+    response_model=list[VideoRestrictedZoneRead],
+)
+def list_video_restricted_zones(
+    video_id: str,
+    db: Session = Depends(get_db),
+) -> list[VideoRestrictedZoneRead]:
+    if db.get(VideoAsset, video_id) is None:
+        raise HTTPException(status_code=404, detail="Video not found")
+    statement = (
+        select(VideoRestrictedZone)
+        .where(VideoRestrictedZone.video_id == video_id)
+        .order_by(asc(VideoRestrictedZone.created_at))
+    )
+    return [_video_zone_read(zone) for zone in db.scalars(statement).all()]
+
+
+@router.delete(
+    "/videos/{video_id}/zones/{zone_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def delete_video_restricted_zone(
+    video_id: str,
+    zone_id: str,
+    db: Session = Depends(get_db),
+):
+    zone = db.get(VideoRestrictedZone, zone_id)
+    if zone is None or zone.video_id != video_id:
+        raise HTTPException(status_code=404, detail="Restricted zone not found")
+    db.delete(zone)
+    record_audit(
+        db,
+        component="rules",
+        action="video.zone.deleted",
+        status="success",
+        message="Reusable restricted zone deleted from source video",
+        context={"video_id": video_id, "zone_id": zone_id},
+    )
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.delete(
