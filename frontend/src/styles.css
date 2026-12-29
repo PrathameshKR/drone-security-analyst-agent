@@ -948,3 +948,12 @@ input:focus, select:focus, textarea:focus { border-color: #0f766e; box-shadow: 0
   margin-top: 18px;
   margin-bottom: 0;
 }
+
+
+/* Quadcopter brand mark */
+.brand-drone {
+  display: block;
+  width: 24px;
+  height: 24px;
+  color: var(--cyan);
+}
