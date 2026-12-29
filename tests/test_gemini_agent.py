@@ -88,7 +88,8 @@ def test_gemini_agent_manually_executes_tool_and_returns_result_to_model():
         assert len(client.models.calls) == 2
         assert client.models.calls[0]["config"].automatic_function_calling.disable
         second_contents = client.models.calls[1]["contents"]
-        assert second_contents[-1].role == "tool"
+        assert second_contents[-1].role == "user"
+        assert second_contents[-1].parts[0].function_response.name == "get_system_status"
         audit_actions = db.scalars(select(AuditLog.action)).all()
         assert "agent.tool.invoked" in audit_actions
         assert "agent.query.completed" in audit_actions
