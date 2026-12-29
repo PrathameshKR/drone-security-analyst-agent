@@ -68,6 +68,26 @@ class SurveillanceSession(Base):
     )
 
 
+class VideoAnalysisSummary(Base):
+    """One concise Gemini-generated scene summary for a completed replay session."""
+
+    __tablename__ = "video_analysis_summaries"
+
+    session_id: Mapped[str] = mapped_column(
+        ForeignKey("surveillance_sessions.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String(24), default="pending", nullable=False)
+    model: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    source_frames_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    generated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
+
+
 class TelemetrySample(Base):
     """Simulated or imported drone telemetry synchronized to video-relative time."""
 
