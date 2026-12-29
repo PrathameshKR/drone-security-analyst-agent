@@ -24,6 +24,10 @@ def test_upload_create_session_and_index_replay(tmp_path):
     video_bytes = make_test_video(tmp_path / "workflow.avi")
 
     with TestClient(app) as client:
+        readiness = client.get("/api/v1/system/readiness")
+        assert readiness.status_code == 200, readiness.text
+        assert readiness.json()["status"] == "ready"
+
         upload = client.post(
             "/api/v1/videos",
             files={"file": ("workflow.avi", video_bytes, "video/x-msvideo")},
