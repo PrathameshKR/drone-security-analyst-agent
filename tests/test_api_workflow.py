@@ -5,6 +5,8 @@ from fastapi.testclient import TestClient
 from app.main import app
 from app.db.models import SurveillanceSession
 from app.db.session import SessionLocal
+from app.services.video import session_processor
+from app.services.video.summary import GeneratedVideoSummary
 
 
 def make_test_video(path) -> bytes:
@@ -22,7 +24,16 @@ def make_test_video(path) -> bytes:
     return path.read_bytes()
 
 
-def test_upload_create_session_and_index_replay(tmp_path):
+def test_upload_create_session_and_index_replay(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        session_processor,
+        "generate_video_summary",
+        lambda frame_paths: GeneratedVideoSummary(
+            summary="A short aerial view shows a rural property with a road and surrounding greenery.",
+            model="test-gemini-model",
+            source_frames_count=len(frame_paths),
+        ),
+    )
     video_bytes = make_test_video(tmp_path / "workflow.avi")
 
     with TestClient(app) as client:
@@ -107,6 +118,19 @@ def test_upload_create_session_and_index_replay(tmp_path):
         assert session["status"] == "completed"
         assert session["sampled_frames_count"] == 3
         assert session["detector_enabled"] is False
+
+        summary_response = client.get(
+            f"/api/v1/sessions/{session_id}/summary"
+        )
+        assert summary_response.status_code == 200, summary_response.text
+        summary = summary_response.json()
+        assert summary["status"] == "ready"
+        assert summary["summary"] == (
+            "A short aerial view shows a rural property with a road and surrounding greenery."
+        )
+        assert summary["model"] == "test-gemini-model"
+        assert summary["source_frames_count"] == 3
+        assert summary["generated_at"] is not None
 
         lifecycle = client.get(
             "/api/v1/logs",
