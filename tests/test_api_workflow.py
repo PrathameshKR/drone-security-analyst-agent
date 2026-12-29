@@ -91,6 +91,17 @@ def test_upload_create_session_and_index_replay(tmp_path):
         assert [frame["frame_index"] for frame in frames] == [0, 2, 4]
         assert all(frame["detections"] == [] for frame in frames)
 
+        time_search = client.get(
+            f"/api/v1/sessions/{session_id}/frames/search",
+            params={"timestamp_seconds": 1.0, "tolerance_seconds": 0.1},
+        )
+        assert time_search.status_code == 200, time_search.text
+        time_search_result = time_search.json()
+        assert time_search_result["total"] == 1
+        assert time_search_result["items"][0]["frame_index"] == 2
+        assert time_search_result["items"][0]["video_timestamp_seconds"] == 1.0
+        assert time_search_result["items"][0]["objects"] == []
+
         tracks_response = client.get(
             f"/api/v1/sessions/{session_id}/tracks"
         )
