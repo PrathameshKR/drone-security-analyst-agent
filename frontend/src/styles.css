@@ -941,3 +941,10 @@ input:focus, select:focus, textarea:focus { border-color: #0f766e; box-shadow: 0
     letter-spacing: -.025em;
   }
 }
+
+
+/* Summary metrics sit after the review workspace, not above it */
+.metrics-grid-bottom {
+  margin-top: 18px;
+  margin-bottom: 0;
+}
