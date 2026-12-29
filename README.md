@@ -147,6 +147,32 @@ uvicorn app.main:app --reload
 
 Open http://127.0.0.1:8000/docs for interactive API documentation.
 
+## Run the review UI locally
+
+Run the API and frontend in **two separate PowerShell terminals** from the repository root.
+
+**Terminal 1 — backend**
+
+```powershell
+# Activate your existing virtual environment, or create one as shown above.
+uvicorn app.main:app --reload
+```
+
+**Terminal 2 — frontend**
+
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+Open http://localhost:5173. During local development, Vite proxies API requests to http://127.0.0.1:8000. Set `VITE_API_PROXY_TARGET` in `frontend/.env.local` if the API runs on a different address.
+
+Before asking questions in the analyst panel, set `GEMINI_API_KEY` in the repository-root `.env` and restart the backend. If Gemini is not configured, the video review and deterministic restricted-zone evaluation remain usable, but natural-language investigations return a configuration error.
+
+The video file is streamed inline in the player. The overlay uses the source video's pixel coordinates; polygon drawing stores normalized coordinates, so portrait recordings (including 576×1024 footage) keep the correct geometry.
+
+
 ## API endpoints
 
 All video and session endpoints are under `/api/v1`.
@@ -193,6 +219,15 @@ DATABASE_URL=postgresql+psycopg://USER:PASSWORD@HOST:5432/DBNAME
 ```
 
 Tables are initialized automatically at application startup for this prototype. A versioned Alembic migration workflow will be introduced as the schema evolves.
+
+## Render deployment
+
+The supplied `render.yaml` defines a Docker API service and a separate static Vite frontend service. When configuring the Render services:
+
+- Set the frontend service's `VITE_API_BASE_URL` to the public base URL of the backend API (for example, `https://your-api.onrender.com`), without a trailing slash. This value is embedded at frontend build time.
+- Set the backend service's `CORS_ORIGINS` to the exact public frontend origin (for example, `https://your-ui.onrender.com`). Keep the local origins only for local development if needed.
+- Set `GEMINI_API_KEY` on the backend service. Keep it out of all frontend environment variables.
+- Configure `DATABASE_URL` for PostgreSQL and mount persistent storage for `MEDIA_ROOT` before using uploaded video assets in production.
 
 ## Media persistence in deployment
 
