@@ -1,10 +1,9 @@
 import json
-from pathlib import Path
 from uuid import uuid4
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from fastapi.responses import FileResponse
-from sqlalchemy import asc, select
+from sqlalchemy import asc, desc, select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -36,7 +35,11 @@ def create_session(
         raise HTTPException(status_code=404, detail="Video not found")
 
     requested_interval = payload.sample_interval_seconds if payload else None
-    interval = requested_interval or settings.frame_sample_interval_seconds
+    interval = (
+        requested_interval
+        if requested_interval is not None
+        else settings.frame_sample_interval_seconds
+    )
     if interval < 1:
         raise HTTPException(status_code=422, detail="Sample interval must be >= 1")
 
@@ -53,6 +56,24 @@ def create_session(
     db.commit()
     db.refresh(session)
     return session
+
+
+@router.get(
+    "/videos/{video_id}/sessions",
+    response_model=list[SessionRead],
+)
+def list_video_sessions(
+    video_id: str,
+    db: Session = Depends(get_db),
+) -> list[SurveillanceSession]:
+    if db.get(VideoAsset, video_id) is None:
+        raise HTTPException(status_code=404, detail="Video not found")
+    statement = (
+        select(SurveillanceSession)
+        .where(SurveillanceSession.video_id == video_id)
+        .order_by(desc(SurveillanceSession.created_at))
+    )
+    return list(db.scalars(statement).all())
 
 
 @router.get("/sessions/{session_id}", response_model=SessionRead)

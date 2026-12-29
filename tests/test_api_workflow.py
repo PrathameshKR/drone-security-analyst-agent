@@ -1,0 +1,66 @@
+import cv2
+import numpy as np
+from fastapi.testclient import TestClient
+
+from app.main import app
+
+
+def make_test_video(path) -> bytes:
+    writer = cv2.VideoWriter(
+        str(path),
+        cv2.VideoWriter_fourcc(*"MJPG"),
+        2.0,
+        (48, 48),
+    )
+    assert writer.isOpened(), "OpenCV could not create the test video"
+    for index in range(6):
+        frame = np.full((48, 48, 3), index * 20, dtype=np.uint8)
+        writer.write(frame)
+    writer.release()
+    return path.read_bytes()
+
+
+def test_upload_create_session_and_index_replay(tmp_path):
+    video_bytes = make_test_video(tmp_path / "workflow.avi")
+
+    with TestClient(app) as client:
+        upload = client.post(
+            "/api/v1/videos",
+            files={"file": ("workflow.avi", video_bytes, "video/x-msvideo")},
+        )
+        assert upload.status_code == 201, upload.text
+        video = upload.json()
+        assert video["frame_count"] == 6
+        assert video["fps"] == 2.0
+
+        created = client.post(f"/api/v1/videos/{video['id']}/sessions")
+        assert created.status_code == 201, created.text
+        session_id = created.json()["id"]
+        assert created.json()["status"] == "created"
+
+        queued = client.post(f"/api/v1/sessions/{session_id}/process")
+        assert queued.status_code == 200, queued.text
+
+        final_state = client.get(f"/api/v1/sessions/{session_id}")
+        assert final_state.status_code == 200, final_state.text
+        session = final_state.json()
+        assert session["status"] == "completed"
+        assert session["sampled_frames_count"] == 3
+        assert session["detector_enabled"] is False
+
+        frames_response = client.get(
+            f"/api/v1/sessions/{session_id}/frames"
+        )
+        assert frames_response.status_code == 200, frames_response.text
+        frames = frames_response.json()
+        assert [frame["video_timestamp_seconds"] for frame in frames] == [
+            0.0, 1.0, 2.0
+        ]
+        assert [frame["frame_index"] for frame in frames] == [0, 2, 4]
+        assert all(frame["detections"] == [] for frame in frames)
+
+        thumbnail = client.get(
+            f"/api/v1/sessions/{session_id}/frames/0/thumbnail"
+        )
+        assert thumbnail.status_code == 200
+        assert thumbnail.headers["content-type"] == "image/jpeg"
