@@ -14,11 +14,32 @@ async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
   if (options.body && !(options.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
-  const response = await fetch(apiUrl(path), { ...options, headers });
-  if (!response.ok) {
-    const body = await response.json().catch(() => ({}));
-    throw new Error(body.detail || `Request failed (${response.status})`);
+
+  let response: Response;
+  try {
+    response = await fetch(apiUrl(path), { ...options, headers });
+  } catch (error) {
+    const target = API_BASE || window.location.origin + " (Vite API proxy)";
+    throw new Error(
+      `Cannot reach the API at ${target}. Confirm the FastAPI server is running on port 8000 and restart the frontend if its proxy target changed.`,
+    );
   }
+
+  if (!response.ok) {
+    const rawBody = await response.text().catch(() => "");
+    let detail = rawBody;
+    try {
+      const parsed = JSON.parse(rawBody);
+      detail = parsed.detail || parsed.message || rawBody;
+    } catch {
+      // Keep the plain-text response for proxy and server error pages.
+    }
+    const requestId = response.headers.get("X-Correlation-ID");
+    throw new Error(
+      `${detail || `Request failed (${response.status})`}${requestId ? ` · Request ID: ${requestId}` : ""}`,
+    );
+  }
+
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
 }
@@ -182,10 +203,10 @@ export default function App() {
 
   useEffect(() => {
     loadVideos().catch((err: Error) => setError(err.message));
-    api<{ agent?: { configured?: boolean } }>("/api/v1/system")
+    api<{ agent_configured?: boolean }>("/api/v1/system/readiness")
       .then((system) => {
         setApiConnected(true);
-        setAgentConfigured(Boolean(system.agent?.configured));
+        setAgentConfigured(Boolean(system.agent_configured));
       })
       .catch(() => {
         setApiConnected(false);
@@ -314,7 +335,9 @@ export default function App() {
       await loadVideos();
       setSelectedVideoId(uploaded.id);
       setNotice(`Added ${uploaded.original_filename} to the video library.`);
-    } catch (err) { setError((err as Error).message); }
+    } catch (err) {
+      setError(`Upload failed: ${(err as Error).message}`);
+    }
     finally {
       setUploading(false);
       if (uploadRef.current) uploadRef.current.value = "";
