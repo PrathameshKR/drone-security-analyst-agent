@@ -14,6 +14,7 @@ router = APIRouter()
 @router.get("/logs", response_model=AuditLogPage)
 def search_audit_logs(
     session_id: str | None = None,
+    correlation_id: str | None = Query(default=None, max_length=64),
     component: str | None = Query(default=None, max_length=48),
     action: str | None = Query(default=None, max_length=96),
     level: str | None = Query(default=None, max_length=16),
@@ -32,6 +33,8 @@ def search_audit_logs(
     filters = []
     if session_id:
         filters.append(AuditLog.session_id == session_id)
+    if correlation_id:
+        filters.append(AuditLog.correlation_id == correlation_id)
     if component:
         filters.append(AuditLog.component == component)
     if action:
