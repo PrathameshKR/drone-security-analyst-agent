@@ -1031,3 +1031,91 @@ input:focus, select:focus, textarea:focus { border-color: #0f766e; box-shadow: 0
     max-height: 46vh;
   }
 }
+
+
+/* Overview layout after the two requested panel swaps:
+   replay player on the left; video library and timeline stacked on the right. */
+.overview-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(340px, .9fr);
+  gap: 14px;
+  align-items: start;
+}
+.overview-workspace > .replay-panel {
+  grid-column: 1;
+  grid-row: 1;
+  min-width: 0;
+  align-self: start;
+}
+.overview-side-column {
+  grid-column: 2;
+  grid-row: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  align-self: start;
+}
+.overview-side-column > .video-library,
+.overview-side-column > .overview-timeline-panel {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+}
+.overview-side-column > .video-library {
+  align-self: stretch;
+}
+.overview-side-column > .overview-timeline-panel {
+  position: sticky;
+  top: 82px;
+  z-index: 5;
+  background: rgba(255,255,255,.98);
+  box-shadow: 0 4px 14px rgba(15,23,42,.055);
+}
+.overview-timeline-panel .panel-heading {
+  min-height: 48px;
+  padding: 9px 12px 5px;
+  border-bottom: 0;
+}
+.overview-timeline-panel .panel-heading h2 { font-size: 12px; }
+.overview-timeline-panel .timeline-ruler {
+  min-height: 62px;
+  padding: 3px 10px 7px;
+}
+.overview-timeline-panel .timeline-mark { height: 43px; }
+.overview-timeline-panel .mark-line { height: 12px; }
+.overview-timeline-panel .mark-dot { top: 9px; }
+.overview-timeline-panel .event-mark .mark-dot { top: 8px; }
+.overview-timeline-panel .mark-label { margin-top: 7px; }
+@media (max-width: 1100px) {
+  .overview-workspace {
+    grid-template-columns: minmax(0, 1.35fr) minmax(310px, .9fr);
+    gap: 12px;
+  }
+  .overview-workspace .player-evidence-layout {
+    grid-template-columns: minmax(0, 1fr) 210px;
+    gap: 10px;
+    padding: 12px;
+  }
+}
+@media (max-width: 900px) {
+  .overview-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .overview-workspace > .replay-panel,
+  .overview-side-column {
+    grid-column: 1;
+    grid-row: auto;
+  }
+  .overview-side-column {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+  .overview-side-column > .overview-timeline-panel {
+    position: static;
+  }
+}
+@media (max-width: 640px) {
+  .overview-side-column { grid-template-columns: minmax(0, 1fr); }
+}
