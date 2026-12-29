@@ -15,6 +15,7 @@ from app.services.video.frame_index import (
     backfill_frame_object_index,
     search_frame_evidence,
 )
+from app.services.agent.tool_registry import AgentToolRegistry, ToolCallBudget
 
 
 def _make_database():
@@ -183,5 +184,34 @@ def test_frame_search_supports_time_range_and_confidence_filter():
         assert result["total"] == 1
         assert result["items"][0]["frame_index"] == 60
         assert result["items"][0]["objects"][0]["confidence"] == 0.9
+    finally:
+        db.close()
+
+
+def test_agent_search_frames_tool_returns_timestamped_object_evidence():
+    db = _make_database()
+    try:
+        session_id = _seed_legacy_frames(db)
+        backfill_frame_object_index(db)
+
+        result = AgentToolRegistry().execute(
+            db,
+            "search_frames",
+            {
+                "session_id": session_id,
+                "object_label": "car",
+                "timestamp_seconds": 0.0,
+                "tolerance_seconds": 0.25,
+            },
+            budget=ToolCallBudget(max_calls=2),
+        )
+
+        assert result["ok"] is True
+        assert result["result"]["total"] == 1
+        evidence = result["result"]["items"][0]
+        assert evidence["session_id"] == session_id
+        assert evidence["frame_index"] == 0
+        assert evidence["video_timestamp_seconds"] == 0.0
+        assert evidence["objects"][0]["track_id"] == 17
     finally:
         db.close()
