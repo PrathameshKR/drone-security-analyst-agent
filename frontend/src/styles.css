@@ -1189,3 +1189,12 @@ input:focus, select:focus, textarea:focus { border-color: #0f766e; box-shadow: 0
   border: 1px solid rgba(180,83,9,.22);
   background: #fff8e9;
 }
+
+
+.telemetry-locations-field { grid-column: 1 / -1; }
+.telemetry-locations-field input { font-family: "DM Sans", sans-serif; }
+.telemetry-readout-grid > div:first-child strong {
+  color: #0f766e;
+  font-family: "DM Sans", sans-serif;
+  font-size: 11px;
+}
