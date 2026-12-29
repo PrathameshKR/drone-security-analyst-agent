@@ -6,9 +6,10 @@ from typing import Any, Iterable
 def aggregate_track_histories(records: Iterable[Any]) -> list[dict[str, Any]]:
     """Aggregate stored per-frame detections into chronological object tracks.
 
-    The raw YOLO class from each observation is retained. Track-level class
-    consensus is taken from the latest observation carrying a confirmed
-    consensus, with the latest non-null consensus as a fallback.
+    Raw YOLO labels are retained per observation. The summary exposes the
+    latest class-score share and observation count even while consensus is
+    pending. A confirmed consensus is retained until a later confirmed
+    consensus supersedes it.
     """
     tracks: dict[int, dict[str, Any]] = {}
 
@@ -75,6 +76,16 @@ def aggregate_track_histories(records: Iterable[Any]) -> list[dict[str, Any]]:
             track["raw_class_counts"][observation["label"]] += 1
             track["observations"].append(observation)
 
+            # These evidence metrics exist before the consensus threshold is
+            # reached and must not remain zero/null in the summary.
+            if observation["class_consensus"] is not None:
+                track["class_consensus"] = observation["class_consensus"]
+            if observation["class_observation_count"] is not None:
+                track["class_observation_count"] = max(
+                    track["class_observation_count"],
+                    int(observation["class_observation_count"]),
+                )
+
             if observation["consensus_class_id"] is not None:
                 is_confirmed = (
                     observation["class_consensus_status"] == "confirmed"
@@ -89,15 +100,9 @@ def aggregate_track_histories(records: Iterable[Any]) -> list[dict[str, Any]]:
                     track["consensus_label"] = observation[
                         "consensus_label"
                     ]
-                    track["class_consensus"] = observation[
-                        "class_consensus"
-                    ]
                     track["class_consensus_status"] = (
                         "confirmed" if is_confirmed else "pending"
                     )
-                    track["class_observation_count"] = observation[
-                        "class_observation_count"
-                    ] or track["class_observation_count"]
 
     results: list[dict[str, Any]] = []
     for track in tracks.values():
