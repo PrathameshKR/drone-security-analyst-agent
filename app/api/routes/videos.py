@@ -6,6 +6,7 @@ from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
 from app.db.models import VideoAsset
+from app.services.audit import record_audit
 from app.db.session import get_db
 from app.schemas.video import VideoRead
 from app.services.video.storage import (
@@ -54,6 +55,21 @@ async def upload_video(
     )
     try:
         db.add(video)
+        record_audit(
+            db,
+            component="api",
+            action="video.uploaded",
+            status="success",
+            message="Video uploaded and registered in the library",
+            context={
+                "video_id": video.id,
+                "filename": video.original_filename,
+                "file_size_bytes": video.file_size_bytes,
+                "width": video.width,
+                "height": video.height,
+                "duration_seconds": video.duration_seconds,
+            },
+        )
         db.commit()
         db.refresh(video)
     except Exception as exc:
