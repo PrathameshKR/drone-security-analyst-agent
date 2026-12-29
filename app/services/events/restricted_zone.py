@@ -43,6 +43,7 @@ def find_zone_entry_events(
     image_width: int,
     image_height: int,
     monitored_class_ids: set[int],
+    last_inside_by_track: dict[int, bool] | None = None,
 ) -> list[dict[str, Any]]:
     """Find outside-to-inside transitions using tracked bbox centroids.
 
@@ -54,7 +55,8 @@ def find_zone_entry_events(
     if image_width <= 0 or image_height <= 0:
         raise ValueError("image dimensions must be positive")
 
-    last_inside_by_track: dict[int, bool] = {}
+    if last_inside_by_track is None:
+        last_inside_by_track = {}
     events: list[dict[str, Any]] = []
 
     for record in records:
