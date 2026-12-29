@@ -20,4 +20,7 @@ data/
 storage/
 *.db
 .DS_Store
-\nnode_modules/\nfrontend/node_modules/\nfrontend/dist/\n
+
+node_modules/
+frontend/node_modules/
+frontend/dist/
