@@ -13,6 +13,7 @@ from app.services.audit import record_audit
 from app.services.detection.opencv_yolo import build_detector
 from app.services.tracking.iou_tracker import IoUTracker
 from app.services.video.replay import iter_sampled_frames
+from app.services.video.frame_index import index_frame_record
 from app.services.video.storage import media_root, resolve_media_path
 
 
@@ -162,16 +163,17 @@ def process_surveillance_session(
                     f"Could not write thumbnail for frame {sampled.frame_index}"
                 )
 
+            detection_payloads = [asdict(detection) for detection in detections]
             record = FrameRecord(
                 session_id=session.id,
                 frame_index=sampled.frame_index,
                 video_timestamp_seconds=sampled.video_timestamp_seconds,
                 thumbnail_relative_path=relative_thumbnail,
-                detections_json=json.dumps(
-                    [asdict(detection) for detection in detections]
-                ),
+                detections_json=json.dumps(detection_payloads),
             )
             db.add(record)
+            db.flush()
+            index_frame_record(db, record, detection_payloads)
             session.sampled_frames_count += 1
             session.detections_count += len(detections)
 
