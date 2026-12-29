@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 from app.main import app
 from app.db.models import SurveillanceSession
 from app.db.session import SessionLocal
+from app.services.detection.base import DetectionResult
 from app.services.video import session_processor
 from app.services.video.summary import GeneratedVideoSummary
 
@@ -204,3 +205,95 @@ def test_upload_create_session_and_index_replay(tmp_path, monkeypatch):
             video["id"] in item["context_json"]
             for item in deletion_audit.json()["items"]
         )
+
+
+
+def test_saved_video_polygon_is_inherited_and_generates_live_entry_alert(tmp_path, monkeypatch):
+    class FakeDetector:
+        def detect(self, image):
+            return [
+                DetectionResult(
+                    class_id=2,
+                    label="car",
+                    confidence=0.95,
+                    x1=18.0,
+                    y1=18.0,
+                    x2=32.0,
+                    y2=32.0,
+                )
+            ]
+
+    monkeypatch.setattr(session_processor, "build_detector", FakeDetector)
+    monkeypatch.setattr(
+        session_processor,
+        "generate_video_summary",
+        lambda frame_paths: GeneratedVideoSummary(
+            summary="Aerial footage shows a small vehicle within a monitored area.",
+            model="test-gemini-model",
+            source_frames_count=len(frame_paths),
+        ),
+    )
+    video_bytes = make_test_video(tmp_path / "zone-workflow.avi")
+
+    with TestClient(app) as client:
+        upload = client.post(
+            "/api/v1/videos",
+            files={"file": ("zone-workflow.avi", video_bytes, "video/x-msvideo")},
+        )
+        assert upload.status_code == 201, upload.text
+        video = upload.json()
+
+        saved_zone = client.post(
+            f"/api/v1/videos/{video['id']}/zones",
+            json={
+                "name": "Loading bay",
+                "polygon": [
+                    {"x": 0.2, "y": 0.2},
+                    {"x": 0.8, "y": 0.2},
+                    {"x": 0.8, "y": 0.8},
+                    {"x": 0.2, "y": 0.8},
+                ],
+                "monitored_class_ids": [2],
+                "severity": "high",
+                "enabled": True,
+            },
+        )
+        assert saved_zone.status_code == 201, saved_zone.text
+        video_zone = saved_zone.json()
+
+        created = client.post(
+            f"/api/v1/videos/{video['id']}/sessions",
+            json={"sample_interval_seconds": 1},
+        )
+        assert created.status_code == 201, created.text
+        session_id = created.json()["id"]
+
+        inherited = client.get(f"/api/v1/sessions/{session_id}/zones")
+        assert inherited.status_code == 200, inherited.text
+        inherited_zones = inherited.json()
+        assert len(inherited_zones) == 1
+        assert inherited_zones[0]["name"] == "Loading bay"
+        assert inherited_zones[0]["polygon"] == video_zone["polygon"]
+        assert inherited_zones[0]["id"] != video_zone["id"]
+
+        queued = client.post(f"/api/v1/sessions/{session_id}/process")
+        assert queued.status_code == 200, queued.text
+        assert queued.json()["status"] == "completed"
+
+        event_response = client.get(f"/api/v1/sessions/{session_id}/events")
+        assert event_response.status_code == 200, event_response.text
+        events = event_response.json()
+        assert len(events) == 1
+        assert events[0]["zone_name"] == "Loading bay"
+        assert events[0]["observed_label"] == "car"
+        assert events[0]["entry_frame_index"] == 0
+
+        alert_audit = client.get(
+            "/api/v1/logs",
+            params={
+                "session_id": session_id,
+                "action": "security.alert.created",
+            },
+        )
+        assert alert_audit.status_code == 200, alert_audit.text
+        assert alert_audit.json()["total"] == 1
