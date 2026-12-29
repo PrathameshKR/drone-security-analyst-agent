@@ -110,9 +110,10 @@ def _generate_session_summary(db, session_id: str) -> None:
         summary_record.generated_at = None
 
     db.commit()
-    frame_paths = _representative_summary_frame_paths(db, session_id)
+    frame_paths = []
 
     try:
+        frame_paths = _representative_summary_frame_paths(db, session_id)
         generated = generate_video_summary(frame_paths)
         summary_record = db.get(VideoAnalysisSummary, session_id)
         if summary_record is None:
@@ -178,7 +179,6 @@ def _generate_session_summary(db, session_id: str) -> None:
             level=logging.WARNING,
             session_id=session_id,
             error_type=type(exc).__name__,
-            error=str(exc)[:500],
         )
 
 
