@@ -108,4 +108,5 @@ def get_video_file(video_id: str, db: Session = Depends(get_db)) -> FileResponse
         path,
         media_type=video.content_type or "application/octet-stream",
         filename=video.original_filename,
+        content_disposition_type="inline",
     )
