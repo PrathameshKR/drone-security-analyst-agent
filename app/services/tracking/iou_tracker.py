@@ -1,20 +1,35 @@
 import math
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 from app.services.detection.base import DetectionResult
 
 _BBox = tuple[float, float, float, float]
 _INF_COST = 1_000_000.0
 
+# COCO class IDs that belong to the broad vehicle family.
+# Cross-class association is allowed only inside this family.
+_VEHICLE_CLASS_IDS = frozenset({1, 2, 3, 5, 7})
+
+
+def _class_family(class_id: int) -> str:
+    if class_id in _VEHICLE_CLASS_IDS:
+        return "vehicle"
+    return f"class:{class_id}"
+
 
 @dataclass
 class _Track:
     track_id: int
     class_id: int
+    label: str
     bbox: _BBox
     last_timestamp_seconds: float
     velocity: _BBox = (0.0, 0.0, 0.0, 0.0)
     missed_frames: int = 0
+    class_scores: dict[int, float] = field(default_factory=dict)
+    class_labels: dict[int, str] = field(default_factory=dict)
+    class_observation_count: int = 0
+    consensus_class_id: int | None = None
 
 
 def _iou(a: _BBox, b: _BBox) -> float:
@@ -109,13 +124,16 @@ def _linear_sum_assignment(cost_matrix: list[list[float]]) -> list[int]:
 
 
 class IoUTracker:
-    """CPU-only, class-aware tracker with constant-velocity box prediction.
+    """CPU-only, motion-aware tracker with conservative vehicle class recovery.
 
-    Tracks are associated globally using Hungarian matching. Matching cost
-    combines IoU with normalized center displacement, allowing modest motion
-    between sparse replay samples. Class IDs are strictly gated: a track never
-    changes class merely because boxes overlap.
+    Bounding boxes are motion-predicted from video-relative timestamps and
+    assigned globally using Hungarian matching. Person tracks only match person
+    detections. Different classes may match only within COCO's vehicle family
+    (bicycle, car, motorcycle, bus, truck), and only with strong geometric
+    agreement. Raw detector classes remain intact on every DetectionResult.
 
+    A separate confidence-weighted class history provides a consensus label.
+    That consensus is metadata, not a rewrite of the original detection.
     This is geometric tracking, not appearance-based re-identification.
     """
 
@@ -128,6 +146,9 @@ class IoUTracker:
         max_match_cost: float = 0.85,
         velocity_smoothing: float = 0.5,
         max_prediction_seconds: float = 2.5,
+        class_score_decay: float = 0.9,
+        class_consensus_threshold: float = 0.65,
+        class_switch_threshold: float = 0.8,
     ) -> None:
         if not 0.0 <= iou_threshold <= 1.0:
             raise ValueError("iou_threshold must be between 0 and 1")
@@ -143,6 +164,14 @@ class IoUTracker:
             raise ValueError("velocity_smoothing must be in [0, 1)")
         if max_prediction_seconds <= 0:
             raise ValueError("max_prediction_seconds must be positive")
+        if not 0.0 < class_score_decay <= 1.0:
+            raise ValueError("class_score_decay must be in (0, 1]")
+        if not 0.5 < class_consensus_threshold <= 1.0:
+            raise ValueError("class_consensus_threshold must be in (0.5, 1]")
+        if not class_consensus_threshold <= class_switch_threshold <= 1.0:
+            raise ValueError(
+                "class_switch_threshold must be between consensus threshold and 1"
+            )
 
         self.iou_threshold = iou_threshold
         self.max_age = max_age
@@ -151,6 +180,9 @@ class IoUTracker:
         self.max_match_cost = max_match_cost
         self.velocity_smoothing = velocity_smoothing
         self.max_prediction_seconds = max_prediction_seconds
+        self.class_score_decay = class_score_decay
+        self.class_consensus_threshold = class_consensus_threshold
+        self.class_switch_threshold = class_switch_threshold
         self._next_id = 1
         self._tracks: dict[int, _Track] = {}
         self._last_timestamp_seconds: float | None = None
@@ -191,9 +223,12 @@ class IoUTracker:
         predicted_bbox: _BBox,
         detection: DetectionResult,
     ) -> float | None:
-        if track.class_id != detection.class_id:
-            return None
-
+        same_class = track.class_id == detection.class_id
+        if not same_class:
+            if _class_family(track.class_id) != _class_family(detection.class_id):
+                return None
+            # Cross-class recovery is intentionally limited to close, strongly
+            # overlapping vehicle boxes; broad center proximity alone is not enough.
         detection_bbox = (
             detection.x1,
             detection.y1,
@@ -203,7 +238,8 @@ class IoUTracker:
         overlap = _iou(predicted_bbox, detection_bbox)
         distance_ratio = _center_distance_ratio(predicted_bbox, detection_bbox)
 
-        # Reject geometrically implausible pairs before global assignment.
+        if not same_class and (overlap < 0.15 or distance_ratio > 0.85):
+            return None
         if (
             overlap < self.iou_threshold
             and distance_ratio > self.max_center_distance
@@ -214,9 +250,10 @@ class IoUTracker:
             distance_ratio / self.max_center_distance,
             1.0,
         )
-        # IoU is the stronger cue; center displacement provides a motion-aware
-        # fallback when consecutive boxes overlap only slightly.
-        return 0.65 * (1.0 - overlap) + 0.35 * normalized_distance
+        cost = 0.65 * (1.0 - overlap) + 0.35 * normalized_distance
+        if not same_class:
+            cost += 0.12
+        return cost
 
     def _assign(
         self,
@@ -229,18 +266,13 @@ class IoUTracker:
         if track_count == 0 or detection_count == 0:
             return {}
 
-        # Add one unmatched slot per track and one unmatched slot per
-        # detection. The two-sided penalty lets the solver prefer a valid
-        # match only when it is cheaper than leaving both entities unmatched.
         size = track_count + detection_count
         unmatched_cost = 0.45
         costs = [[0.0] * size for _ in range(size)]
-        predicted_boxes: dict[int, _BBox] = {}
 
         for track_row, track_id in enumerate(track_ids):
             track = self._tracks[track_id]
             predicted = self._predict_bbox(track, timestamp)
-            predicted_boxes[track_id] = predicted
 
             for detection_column, detection in enumerate(detections):
                 cost = self._matching_cost(track, predicted, detection)
@@ -255,7 +287,6 @@ class IoUTracker:
         for dummy_row in range(track_count, size):
             for detection_column in range(detection_count):
                 costs[dummy_row][detection_column] = unmatched_cost
-            # Dummy-to-dummy assignments have zero cost.
 
         columns = _linear_sum_assignment(costs)
         assignments: dict[int, int] = {}
@@ -269,6 +300,56 @@ class IoUTracker:
             assignments[detection_column] = track_ids[track_row]
         return assignments
 
+    def _update_class_evidence(
+        self,
+        track: _Track,
+        detection: DetectionResult,
+    ) -> tuple[int | None, str | None, float, str]:
+        for class_id in list(track.class_scores):
+            track.class_scores[class_id] *= self.class_score_decay
+
+        track.class_scores[detection.class_id] = (
+            track.class_scores.get(detection.class_id, 0.0)
+            + max(0.0, float(detection.confidence))
+        )
+        track.class_labels[detection.class_id] = detection.label
+        track.class_observation_count += 1
+
+        total_score = sum(track.class_scores.values())
+        if total_score <= 0.0:
+            return None, None, 0.0, "pending"
+
+        winner_id = max(
+            track.class_scores,
+            key=lambda class_id: (
+                track.class_scores[class_id],
+                class_id == detection.class_id,
+            ),
+        )
+        winner_share = track.class_scores[winner_id] / total_score
+
+        if track.consensus_class_id is None:
+            if (
+                track.class_observation_count >= 2
+                and winner_share >= self.class_consensus_threshold
+            ):
+                track.consensus_class_id = winner_id
+        elif winner_id != track.consensus_class_id:
+            if winner_share >= self.class_switch_threshold:
+                track.consensus_class_id = winner_id
+
+        if track.consensus_class_id is None:
+            return None, None, winner_share, "pending"
+
+        consensus_id = track.consensus_class_id
+        consensus_share = track.class_scores[consensus_id] / total_score
+        return (
+            consensus_id,
+            track.class_labels[consensus_id],
+            consensus_share,
+            "confirmed",
+        )
+
     def update(
         self,
         detections: list[DetectionResult],
@@ -276,8 +357,6 @@ class IoUTracker:
     ) -> list[DetectionResult]:
         timestamp = self._resolve_timestamp(timestamp_seconds)
 
-        # Remove tracks that have exceeded either the sampled-frame or
-        # source-time retention limit before attempting a new association.
         for track_id, track in list(self._tracks.items()):
             elapsed = timestamp - track.last_timestamp_seconds
             if (
@@ -315,12 +394,14 @@ class IoUTracker:
             if track_id is None:
                 track_id = self._next_id
                 self._next_id += 1
-                self._tracks[track_id] = _Track(
+                track = _Track(
                     track_id=track_id,
                     class_id=detection.class_id,
+                    label=detection.label,
                     bbox=bbox,
                     last_timestamp_seconds=timestamp,
                 )
+                self._tracks[track_id] = track
             else:
                 track = self._tracks[track_id]
                 elapsed = timestamp - track.last_timestamp_seconds
@@ -340,16 +421,31 @@ class IoUTracker:
                 else:
                     velocity = track.velocity
 
-                self._tracks[track_id] = _Track(
-                    track_id=track_id,
-                    class_id=detection.class_id,
-                    bbox=bbox,
-                    last_timestamp_seconds=timestamp,
-                    velocity=velocity,  # type: ignore[arg-type]
-                    missed_frames=0,
-                )
+                track.class_id = detection.class_id
+                track.label = detection.label
+                track.bbox = bbox
+                track.last_timestamp_seconds = timestamp
+                track.velocity = velocity  # type: ignore[assignment]
+                track.missed_frames = 0
 
-            output.append(replace(detection, track_id=track_id))
+            (
+                consensus_class_id,
+                consensus_label,
+                class_consensus,
+                class_status,
+            ) = self._update_class_evidence(track, detection)
+
+            output.append(
+                replace(
+                    detection,
+                    track_id=track_id,
+                    consensus_class_id=consensus_class_id,
+                    consensus_label=consensus_label,
+                    class_consensus=class_consensus,
+                    class_observation_count=track.class_observation_count,
+                    class_consensus_status=class_status,
+                )
+            )
 
         return output
 
