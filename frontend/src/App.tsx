@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, ty
 import {
   Activity, AlertTriangle, ArrowUpRight, Bot, Boxes, Check, ChevronDown,
   CircleDot, FileSearch, Film, FolderOpen, Loader2, MapPin,
-  Play, Plus, RefreshCw, Search, Send, Shield, Trash2, Upload, Video, X,
+  Play, RefreshCw, Search, Send, Shield, Trash2, Upload, Video, X,
 } from "lucide-react";
 import "./styles.css";
 
@@ -1095,6 +1095,11 @@ export default function App() {
                         <div className="suggested-prompts">
                           <button onClick={() => setQuestion("Summarize the key security events in this replay.")}>Summarize security events <ArrowUpRight size={13} /></button>
                           <button onClick={() => setQuestion("Which objects remained visible for the longest time?")}>Longest-observed objects <ArrowUpRight size={13} /></button>
+                          {telemetrySamples.length > 0 && (
+                            <button onClick={() => setQuestion("What were the drone's position, altitude, speed and heading around 00:03? State clearly whether the telemetry is simulated.")}>
+                              Query drone telemetry <ArrowUpRight size={13} />
+                            </button>
+                          )}
                         </div>
                       </div>
                     ) : messages.map((message) => (
