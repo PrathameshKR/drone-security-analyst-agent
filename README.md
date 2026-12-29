@@ -36,7 +36,7 @@ The original `frame_records` table remains the source of truth for sampled frame
 
 - `GET /api/v1/sessions/{session_id}/frames/search` searches frames by `timestamp_seconds` with a configurable tolerance, a `start_seconds`/`end_seconds` range, `object_label`, `class_id`, `track_id`, and `min_confidence`.
 - Time values are **video-relative seconds**, not wall-clock timestamps. A point query at 15 seconds with a 0.5-second tolerance searches the 14.5–15.5 second interval.
-- Object filters return only the matching indexed observations, with their track ID, bounding box, confidence and consensus metadata. Time-only searches also return sampled frames that contain no detections.
+- Object filters match either the raw detector label or the tracker’s confirmed consensus label, and return the original raw label alongside track ID, bounding box, confidence and consensus metadata. Time-only searches also return sampled frames that contain no detections.
 - Existing sessions are indexed from their stored frame JSON at application startup. New processing writes frame and object rows in the same database transaction.
 - This is an index over sampled frames (default 1 FPS), not every decoded source frame. Events occurring entirely between samples may not appear.
 
