@@ -447,3 +447,27 @@ select:focus, input:focus, textarea:focus { border-color: #55bdd1; box-shadow: 0
   .zone-workspace { gap: 10px; }
   .confirm-dialog { padding: 18px; }
 }
+
+
+.zone-draw-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 13px;
+  border-top: 1px solid rgba(237,184,95,.22);
+  background: rgba(237,184,95,.055);
+}
+.zone-draw-toolbar > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: #e2c58e;
+  font-size: 9px;
+}
+.zone-draw-toolbar > div { display: flex; flex-wrap: wrap; gap: 6px; }
+.zone-draw-toolbar .button { height: 30px; font-size: 9px; }
+.video-list { padding: 7px; }
+@media (max-width: 640px) {
+  .zone-draw-toolbar { align-items: flex-start; flex-direction: column; }
+}
