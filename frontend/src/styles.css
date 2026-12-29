@@ -232,10 +232,6 @@ select:focus, input:focus, textarea:focus { border-color: #55bdd1; box-shadow: 0
   .metrics-grid { gap: 8px; }
 }
 @media (max-width: 900px) {
-  .sidebar { width: 58px; flex-basis: 58px; padding: 20px 7px; }
-  .sidebar .side-section-label, .sidebar .nav-item span, .sidebar .system-status, .sidebar-footer > div:last-child, .sidebar-rule { display: none; }
-  .nav-item { justify-content: center; padding: 0; }
-  .sidebar-footer { justify-content: center; padding: 10px 0; }
   .topbar-center { display: none; }
   .topbar-actions, .brand-lockup { min-width: auto; }
   .review-grid { grid-template-columns: 1fr; }
@@ -574,4 +570,66 @@ select:focus, input:focus, textarea:focus { border-color: #55bdd1; box-shadow: 0
 @media (max-width: 640px) {
   .telemetry-readout-grid { grid-template-columns: repeat(2, minmax(0,1fr)); }
   .telemetry-config-heading { flex-direction: column; }
+}
+
+/* Collapsible workspace navigation */
+.sidebar {
+  width: 218px;
+  flex: 0 0 218px;
+  transition: width .2s ease, flex-basis .2s ease, padding .2s ease;
+}
+.sidebar-top {
+  min-height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 5px 0 11px;
+  margin-bottom: 10px;
+}
+.sidebar-top .side-section-label { margin: 0; padding: 0; }
+.sidebar-toggle {
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  display: grid;
+  place-items: center;
+  border: 1px solid #263d55;
+  border-radius: 7px;
+  color: #8ca5bb;
+  background: #0e1e31;
+}
+.sidebar-toggle:hover {
+  color: #e2f7ff;
+  border-color: rgba(71,200,223,.48);
+  background: rgba(71,200,223,.10);
+}
+.sidebar.is-collapsed {
+  width: 66px;
+  flex-basis: 66px;
+  padding: 20px 8px 16px;
+}
+.sidebar.is-collapsed .sidebar-top {
+  justify-content: center;
+  padding: 0;
+}
+.sidebar.is-collapsed .sidebar-top .side-section-label,
+.sidebar.is-collapsed .nav-item span,
+.sidebar.is-collapsed .sidebar-status-label,
+.sidebar.is-collapsed .system-status,
+.sidebar.is-collapsed .sidebar-footer > div:last-child {
+  display: none;
+}
+.sidebar.is-collapsed .nav-item {
+  justify-content: center;
+  padding: 0;
+  gap: 0;
+}
+.sidebar.is-collapsed .sidebar-rule { margin: 17px 2px; }
+.sidebar.is-collapsed .sidebar-footer {
+  justify-content: center;
+  padding: 11px 0;
+}
+@media (max-width: 640px) {
+  .sidebar { display: none; }
 }
