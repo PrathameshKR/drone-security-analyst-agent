@@ -300,30 +300,29 @@ with library_tab:
         try:
             session = api("GET", f"/api/v1/sessions/{active_id}")
             session_zones = api("GET", f"/api/v1/sessions/{active_id}/zones")
-            if session["status"] == "completed":
-                if session_zones:
-                    st.caption("Evaluate saved zones against completed tracking data to create intrusion events.")
-                    for zone in session_zones:
-                        a, b = st.columns([4, 1])
-                        a.write(f"**{zone['name']}** · {zone['severity']}")
-                        if b.button("Evaluate", key=f"evaluate_{active_id}_{zone['id']}"):
-                            result = api("POST", f"/api/v1/sessions/{active_id}/zones/{zone['id']}/evaluate")
-                            st.success(f"Checked {result['evaluated_frames']} frames; {result['new_events_count']} new alerts.")
-                            st.rerun()
-                events = api("GET", f"/api/v1/sessions/{active_id}/events")
-                st.markdown("#### Alert review")
-                if events:
-                    for event in events:
-                        with st.container(border=True):
-                            st.write(f"**{event['observed_label']} entered {event['zone_name']}**")
-                            st.caption(f"{event['severity'].upper()} · {event['entry_timestamp_seconds']:.1f}s · Track {event['track_id']} · Confidence {event['confidence']:.2f}")
-                            context = event.get("telemetry_context")
-                            if context:
-                                st.caption(f"Location: {context.get('location_label') or 'Unlabelled'} · {context.get('latitude', 0):.5f}, {context.get('longitude', 0):.5f} · altitude {context.get('altitude_m', 0):.1f} m")
-                else:
-                    st.info("No intrusion alerts recorded for this session yet.")
+            if session_zones:
+                st.caption("Enabled zones are monitored automatically during replay. Refresh to see new intrusion alerts.")
+                if session["status"] == "completed":
+                    with st.expander("Re-evaluate saved zones against completed tracking data"):
+                        for zone in session_zones:
+                            a, b = st.columns([4, 1])
+                            a.write(f"**{zone['name']}** · {zone['severity']}")
+                            if b.button("Re-evaluate", key=f"evaluate_{active_id}_{zone['id']}"):
+                                result = api("POST", f"/api/v1/sessions/{active_id}/zones/{zone['id']}/evaluate")
+                                st.success(f"Checked {result['evaluated_frames']} frames; {result['new_events_count']} new alerts.")
+                                st.rerun()
+            events = api("GET", f"/api/v1/sessions/{active_id}/events")
+            st.markdown("#### Alert review")
+            if events:
+                for event in events:
+                    with st.container(border=True):
+                        st.write(f"**{event['observed_label']} entered {event['zone_name']}**")
+                        st.caption(f"{event['severity'].upper()} · {event['entry_timestamp_seconds']:.1f}s · Track {event['track_id']} · Confidence {event['confidence']:.2f}")
+                        context = event.get("telemetry_context")
+                        if context:
+                            st.caption(f"Location: {context.get('location_label') or 'Unlabelled'} · {context.get('latitude', 0):.5f}, {context.get('longitude', 0):.5f} · altitude {context.get('altitude_m', 0):.1f} m")
             else:
-                st.info(f"Session status is {session['status']}. Alerts can be evaluated after processing completes.")
+                st.info("No intrusion alerts recorded for this session yet.")
         except Exception as exc:
             st.error(str(exc))
     else:
