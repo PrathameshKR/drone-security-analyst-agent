@@ -70,6 +70,8 @@ class TrackHistoryRead(TrackSummaryRead):
 
 
 class TelemetrySampleRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
     session_id: str
     video_timestamp_seconds: float
