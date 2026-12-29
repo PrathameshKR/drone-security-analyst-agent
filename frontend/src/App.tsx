@@ -1355,9 +1355,14 @@ export default function App() {
                           <button onClick={() => setQuestion("Summarize the key security events in this replay.")}>Summarize security events <ArrowUpRight size={13} /></button>
                           <button onClick={() => setQuestion("Which objects remained visible for the longest time?")}>Longest-observed objects <ArrowUpRight size={13} /></button>
                           {telemetrySamples.length > 0 && (
-                            <button onClick={() => setQuestion("What were the drone's position, altitude, speed and heading around 00:03? State clearly whether the telemetry is simulated.")}>
-                              Query drone telemetry <ArrowUpRight size={13} />
-                            </button>
+                            <>
+                              <button onClick={() => setQuestion("What were the drone's position, altitude, speed and heading around 00:03? State clearly whether the telemetry is simulated.")}>
+                                Query drone telemetry <ArrowUpRight size={13} />
+                              </button>
+                              <button onClick={() => setQuestion("Summarize detected objects and security alerts by property checkpoint, correlating each item with its video-relative timestamp and simulated telemetry.")}>
+                                Activity by property location <ArrowUpRight size={13} />
+                              </button>
+                            </>
                           )}
                         </div>
                       </div>
