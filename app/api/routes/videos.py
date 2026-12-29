@@ -16,6 +16,7 @@ from app.db.models import (
     RestrictedZone,
     SecurityEvent,
     SurveillanceSession,
+    TelemetrySample,
     VideoAsset,
 )
 from app.services.audit import record_audit
@@ -206,6 +207,7 @@ def delete_video(
             db.execute(delete(SecurityEvent).where(SecurityEvent.session_id.in_(session_ids)))
             db.execute(delete(RestrictedZone).where(RestrictedZone.session_id.in_(session_ids)))
             db.execute(delete(FrameObject).where(FrameObject.session_id.in_(session_ids)))
+            db.execute(delete(TelemetrySample).where(TelemetrySample.session_id.in_(session_ids)))
             db.execute(delete(FrameIndexState).where(
                 FrameIndexState.frame_record_id.in_(
                     select(FrameRecord.id).where(FrameRecord.session_id.in_(session_ids))
