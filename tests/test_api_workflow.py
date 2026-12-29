@@ -59,6 +59,12 @@ def test_upload_create_session_and_index_replay(tmp_path):
         assert [frame["frame_index"] for frame in frames] == [0, 2, 4]
         assert all(frame["detections"] == [] for frame in frames)
 
+        tracks_response = client.get(
+            f"/api/v1/sessions/{session_id}/tracks"
+        )
+        assert tracks_response.status_code == 200, tracks_response.text
+        assert tracks_response.json() == []
+
         thumbnail = client.get(
             f"/api/v1/sessions/{session_id}/frames/0/thumbnail"
         )
