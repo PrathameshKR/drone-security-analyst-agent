@@ -38,6 +38,11 @@ def init_db() -> None:
     from app.db import models  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
+    # create_all skips indexes when a table already exists; create declared
+    # indexes explicitly so existing local databases gain the new query paths.
+    for table in Base.metadata.tables.values():
+        for index in table.indexes:
+            index.create(bind=engine, checkfirst=True)
 
 
 def get_db() -> Generator[Session, None, None]:
