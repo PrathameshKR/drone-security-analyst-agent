@@ -1,7 +1,6 @@
 import json
 from dataclasses import asdict
 from datetime import datetime, timezone
-from pathlib import Path
 
 import cv2
 
@@ -65,7 +64,11 @@ def process_surveillance_session(session_id: str) -> None:
         ):
             detections = []
             if detector is not None:
-                detections = tracker.update(detector.detect(sampled.image_bgr))
+                frame_detections = detector.detect(sampled.image_bgr)
+                detections = tracker.update(
+                    frame_detections,
+                    timestamp_seconds=sampled.video_timestamp_seconds,
+                )
 
             image = sampled.image_bgr
             height, width = image.shape[:2]
