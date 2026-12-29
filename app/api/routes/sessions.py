@@ -9,7 +9,15 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.observability import current_correlation_id
 from app.services.audit import record_audit
-from app.db.models import FrameRecord, SurveillanceSession, TelemetrySample, VideoAnalysisSummary, VideoAsset
+from app.db.models import (
+    FrameRecord,
+    RestrictedZone,
+    SurveillanceSession,
+    TelemetrySample,
+    VideoAnalysisSummary,
+    VideoAsset,
+    VideoRestrictedZone,
+)
 from app.db.session import get_db
 from app.schemas.frame_search import FrameSearchPage
 from app.schemas.telemetry import TelemetrySampleRead
@@ -65,6 +73,26 @@ def create_session(
     db.add(session)
     db.flush()
 
+    video_zone_templates = list(
+        db.scalars(
+            select(VideoRestrictedZone)
+            .where(VideoRestrictedZone.video_id == video_id)
+            .order_by(asc(VideoRestrictedZone.created_at))
+        ).all()
+    )
+    db.add_all([
+        RestrictedZone(
+            id=str(uuid4()),
+            session_id=session.id,
+            name=zone.name,
+            polygon_json=zone.polygon_json,
+            monitored_class_ids_json=zone.monitored_class_ids_json,
+            severity=zone.severity,
+            enabled=zone.enabled,
+        )
+        for zone in video_zone_templates
+    ])
+
     telemetry_count = 0
     if payload and payload.simulated_telemetry:
         try:
@@ -89,6 +117,7 @@ def create_session(
         context={
             "video_id": video.id,
             "sample_interval_seconds": interval,
+            "copied_video_zones_count": len(video_zone_templates),
             "telemetry_source": "simulated" if telemetry_count else None,
             "telemetry_samples_count": telemetry_count,
         },
