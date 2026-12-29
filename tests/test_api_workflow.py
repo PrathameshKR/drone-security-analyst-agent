@@ -272,7 +272,18 @@ def test_saved_video_polygon_is_inherited_and_generates_live_entry_alert(tmp_pat
 
         created = client.post(
             f"/api/v1/videos/{video['id']}/sessions",
-            json={"sample_interval_seconds": 1},
+            json={
+                "sample_interval_seconds": 1,
+                "simulated_telemetry": {
+                    "start_latitude": 18.5,
+                    "start_longitude": 73.8,
+                    "altitude_m": 60,
+                    "speed_mps": 4,
+                    "heading_degrees": 90,
+                    "sample_interval_seconds": 1,
+                    "location_labels": ["Main gate", "Garage", "North perimeter", "Loading bay"],
+                },
+            },
         )
         assert created.status_code == 201, created.text
         session_id = created.json()["id"]
@@ -300,6 +311,8 @@ def test_saved_video_polygon_is_inherited_and_generates_live_entry_alert(tmp_pat
         assert events[0]["zone_name"] == "Loading bay"
         assert events[0]["observed_label"] == "car"
         assert events[0]["entry_frame_index"] == 0
+        assert events[0]["telemetry_context"]["location_label"] == "Main gate"
+        assert events[0]["telemetry_context"]["source"] == "simulated"
 
         alert_audit = client.get(
             "/api/v1/logs",
