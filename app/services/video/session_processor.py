@@ -365,6 +365,24 @@ def process_surveillance_session(
                         confidence=item["confidence"],
                         bbox_json=json.dumps(item["bounding_box"]),
                     ))
+                    record_audit(
+                        db,
+                        component="rules",
+                        action="security.alert.created",
+                        status="alert",
+                        level="WARNING" if zone.severity in {"medium", "high"} else "INFO",
+                        message="Restricted-zone entry alert created during video analysis",
+                        session_id=session.id,
+                        context={
+                            "zone_id": zone.id,
+                            "zone_name": zone.name,
+                            "track_id": item["track_id"],
+                            "entry_frame_index": item["entry_frame_index"],
+                            "entry_timestamp_seconds": item["entry_timestamp_seconds"],
+                            "observed_label": item["observed_label"],
+                            "severity": zone.severity,
+                        },
+                    )
                     frame_events += 1
                     log_event(
                         "security.alert.created",
@@ -397,6 +415,7 @@ def process_surveillance_session(
                     session_id=session_id,
                     sampled_frames_count=session.sampled_frames_count,
                     detections_count=session.detections_count,
+                    live_security_events_count=live_security_events,
                 )
 
         # Generate the visual summary from representative sampled frames before
@@ -433,6 +452,7 @@ def process_surveillance_session(
             sampled_frames_count=session.sampled_frames_count,
             detections_count=session.detections_count,
             detector_enabled=session.detector_enabled,
+            live_security_events_count=live_security_events,
             duration_ms=duration_ms,
         )
     except Exception as exc:
