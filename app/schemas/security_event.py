@@ -137,4 +137,5 @@ class SecurityEventRead(BaseModel):
     consensus_label: str | None
     confidence: float
     bounding_box: dict[str, float]
+    telemetry_context: dict | None = None
     created_at: datetime
