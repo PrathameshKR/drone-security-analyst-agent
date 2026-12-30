@@ -10,6 +10,7 @@ from streamlit_drawable_canvas import st_canvas
 from streamlit_app.api_client import APIClient
 from streamlit_app.geometry import normalize_canvas_polygon
 from streamlit_app.media import load_video_preview as _load_video_preview
+from streamlit_app.model_loader import prepare_model_from_environment
 
 st.set_page_config(page_title="Drone Security Analyst", page_icon="🚁", layout="wide")
 
@@ -24,53 +25,9 @@ for key in ("DATABASE_URL", "GEMINI_API_KEY", "GEMINI_MODEL", "MODEL_PATH",
     if value is not None:
         os.environ[key] = str(value)
 
-def _prepare_model() -> None:
-    if os.environ.get("MODEL_PATH"):
-        return
-
-    import hashlib
-    from pathlib import Path
-
-    expected = os.environ.get("MODEL_SHA256", "").strip().lower()
-    repo_id = os.environ.get("HF_MODEL_REPO", "").strip()
-    filename = os.environ.get("HF_MODEL_FILENAME", "yolo11n.onnx").strip()
-    token = os.environ.get("HF_TOKEN", "").strip()
-
-    if repo_id:
-        if not token:
-            raise RuntimeError("HF_MODEL_REPO is configured, but HF_TOKEN is missing from Streamlit secrets.")
-        from huggingface_hub import hf_hub_download
-        model_path = Path(hf_hub_download(
-            repo_id=repo_id,
-            filename=filename,
-            token=token,
-        ))
-    elif os.environ.get("MODEL_DOWNLOAD_URL"):
-        target = Path(".cache/yolo11n.onnx")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        if not target.exists():
-            with requests.get(os.environ["MODEL_DOWNLOAD_URL"], stream=True, timeout=(15, 300)) as response:
-                response.raise_for_status()
-                with target.open("wb") as output:
-                    for chunk in response.iter_content(chunk_size=1024 * 1024):
-                        if chunk:
-                            output.write(chunk)
-        model_path = target
-    else:
-        return
-
-    if expected:
-        digest = hashlib.sha256()
-        with model_path.open("rb") as model_file:
-            for chunk in iter(lambda: model_file.read(1024 * 1024), b""):
-                digest.update(chunk)
-        if digest.hexdigest() != expected:
-            raise RuntimeError("ONNX model SHA-256 does not match MODEL_SHA256.")
-
-    os.environ["MODEL_PATH"] = str(model_path.resolve())
 @st.cache_resource
 def _start_backend() -> str:
-    _prepare_model()
+    prepare_model_from_environment()
     import uvicorn
     from app.main import app as fastapi_app
     host, port = "127.0.0.1", 8765
