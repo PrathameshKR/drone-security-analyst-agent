@@ -44,6 +44,8 @@ def prepare_model_from_environment() -> str | None:
     repo_id = os.environ.get("HF_MODEL_REPO", "").strip()
     filename = os.environ.get("HF_MODEL_FILENAME", "yolo11n.onnx").strip()
     token = os.environ.get("HF_TOKEN", "").strip()
+    if not filename or Path(filename).name != filename:
+        raise RuntimeError("HF_MODEL_FILENAME must be a non-empty file name without directory components.")
 
     if repo_id:
         if not token:
