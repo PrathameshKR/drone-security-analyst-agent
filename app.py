@@ -51,10 +51,12 @@ def _start_backend() -> str:
     base = f"http://{host}:{port}"
     for _ in range(60):
         try:
-            if requests.get(f"{base}/health", timeout=1).ok:
+            response = requests.get(f"{base}/health", timeout=1)
+            if response.ok:
                 return base
         except requests.RequestException:
-            time.sleep(0.25)
+            pass
+        time.sleep(0.25)
     raise RuntimeError(
         "Internal API did not become healthy; check application logs."
     )
