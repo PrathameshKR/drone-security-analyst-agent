@@ -11,12 +11,21 @@ router = APIRouter()
 @router.get("/system")
 def system_info() -> dict[str, object]:
     return {
-        "runtime": "cpu",
+        "runtime": "hosted_inference" if settings.detector_backend.strip().lower() in {"roboflow", "roboflow_hosted"} else "cpu",
         "replay_sample_interval_seconds": settings.frame_sample_interval_seconds,
         "media_root": settings.media_root,
         "detector": {
-            "backend": "opencv_dnn",
-            "model_configured": bool(settings.model_path),
+            "backend": settings.detector_backend,
+            "model_configured": (
+                bool(settings.roboflow_model_id)
+                if settings.detector_backend.strip().lower() in {"roboflow", "roboflow_hosted"}
+                else bool(settings.model_path)
+            ),
+            "model_id": (
+                settings.roboflow_model_id
+                if settings.detector_backend.strip().lower() in {"roboflow", "roboflow_hosted"}
+                else None
+            ),
         },
         "agent": {
             "provider": "gemini",
