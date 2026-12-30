@@ -15,7 +15,27 @@ from streamlit_app.pages.analyst import render_analyst
 from streamlit_app.pages.library import render_library
 from streamlit_app.pages.overview import render_overview
 
-st.set_page_config(page_title="Drone Security Analyst", page_icon="🚁", layout="wide")
+st.set_page_config(page_title="Drone Security Analyst", page_icon="🚁", layout="wide", initial_sidebar_state="collapsed")
+
+st.markdown("""
+<style>
+[data-testid="stAppViewContainer"] {
+ background: radial-gradient(ellipse at 82% 0%,rgba(0,220,255,.10),transparent 34%),
+             radial-gradient(ellipse at 8% 18%,rgba(139,92,246,.10),transparent 30%),#080d18;
+}
+[data-testid="stHeader"]{background:rgba(8,13,24,.82)}
+.block-container{max-width:1500px;padding-top:2rem;padding-bottom:3rem}
+h1,h2,h3{letter-spacing:-.025em} h1{color:#eaf7ff}
+[data-testid="stMetric"]{background:linear-gradient(145deg,rgba(17,31,52,.92),rgba(10,19,34,.92));border:1px solid rgba(0,220,255,.20);border-radius:14px;padding:14px}
+div[data-testid="stVerticalBlockBorderWrapper"]{border-color:rgba(0,220,255,.16)!important;border-radius:14px}
+.stButton>button[kind="primary"]{background:linear-gradient(90deg,#087eaa,#635bdb);border:0;color:white;font-weight:650;border-radius:10px}
+.stButton>button{border-radius:10px}
+[data-testid="stFileUploader"] section{background:rgba(13,24,42,.7);border:1px dashed rgba(0,220,255,.35);border-radius:12px}
+[data-testid="stSidebar"]{background:linear-gradient(180deg,#0c1728,#090f1c);border-right:1px solid rgba(0,220,255,.18)}
+[data-testid="stTabs"] button{font-weight:650}
+[data-testid="stCaptionContainer"]{color:#91a8c2!important}
+</style>
+""", unsafe_allow_html=True)
 
 # Export secrets before importing FastAPI settings, which read environment variables.
 SECRET_KEYS = (
