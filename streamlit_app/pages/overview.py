@@ -30,17 +30,22 @@ def render_active_session(api, active_id: str) -> None:
                 st.warning(summary.get("error_message") or "The video summary could not be generated.")
             else:
                 st.info("Analysis completed. The one-line summary is not available yet.")
+            details_key = f"completed_details_{active_id}"
             if st.button("Load completed analysis details", key=f"details_{active_id}"):
-                events = api("GET", f"/api/v1/sessions/{active_id}/events")
+                st.session_state[details_key] = {
+                    "events": api("GET", f"/api/v1/sessions/{active_id}/events"),
+                    "telemetry": api("GET", f"/api/v1/sessions/{active_id}/telemetry"),
+                }
+            details = st.session_state.get(details_key)
+            if details is not None:
                 st.markdown("#### Security events")
-                if events:
-                    st.dataframe(events, use_container_width=True)
+                if details["events"]:
+                    st.dataframe(details["events"], use_container_width=True)
                 else:
                     st.info("No security events were recorded.")
-                telemetry_rows = api("GET", f"/api/v1/sessions/{active_id}/telemetry")
-                if telemetry_rows:
+                if details["telemetry"]:
                     st.markdown("#### Simulated telemetry")
-                    st.dataframe(telemetry_rows, use_container_width=True)
+                    st.dataframe(details["telemetry"], use_container_width=True)
         elif session["status"] == "failed":
             st.error(session.get("error_message") or "Analysis failed.")
     except Exception as exc:
