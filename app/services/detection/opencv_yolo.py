@@ -208,7 +208,7 @@ def build_detector():
         return RoboflowHostedDetector(
             model_id=settings.roboflow_model_id,
             api_url=settings.roboflow_api_url,
-            api_key=settings.roboflow_api_key,
+            api_key=settings.roboflow_api_key or None,
             confidence_threshold=settings.model_confidence,
         )
 
