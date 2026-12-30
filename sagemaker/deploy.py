@@ -10,6 +10,7 @@ import json
 import subprocess
 import tarfile
 import tempfile
+import time
 from pathlib import Path
 
 import boto3
@@ -83,8 +84,20 @@ def main() -> None:
         s3.upload_file(str(artifact), args.bucket, s3_key)
     model_data = f"s3://{args.bucket}/{s3_key}"
 
-    model_name = f"{args.endpoint}-model"
-    config_name = f"{args.endpoint}-config"
+    existing = sm.list_endpoints(NameContains=args.endpoint)["Endpoints"]
+    exact = next((item for item in existing if item["EndpointName"] == args.endpoint), None)
+    if exact:
+        if not args.delete_existing:
+            raise SystemExit(
+                f"Endpoint {args.endpoint} already exists. Delete it in the console/CLI "
+                "or rerun with --delete-existing after confirming downtime."
+            )
+        sm.delete_endpoint(EndpointName=args.endpoint)
+        sm.get_waiter("endpoint_deleted").wait(EndpointName=args.endpoint)
+
+    suffix = str(int(time.time()))
+    model_name = f"{args.endpoint[:45]}-model-{suffix}"
+    config_name = f"{args.endpoint[:45]}-config-{suffix}"
     sm.create_model(
         ModelName=model_name,
         ExecutionRoleArn=args.role_arn,
@@ -108,18 +121,6 @@ def main() -> None:
             "InitialVariantWeight": 1.0,
         }],
     )
-
-    existing = sm.list_endpoints(NameContains=args.endpoint)["Endpoints"]
-    exact = next((item for item in existing if item["EndpointName"] == args.endpoint), None)
-    if exact:
-        if not args.delete_existing:
-            raise SystemExit(
-                f"Endpoint {args.endpoint} already exists. Delete it in the console/CLI "
-                "or rerun with --delete-existing after confirming downtime."
-            )
-        sm.delete_endpoint(EndpointName=args.endpoint)
-        waiter = sm.get_waiter("endpoint_deleted")
-        waiter.wait(EndpointName=args.endpoint)
 
     sm.create_endpoint(EndpointName=args.endpoint, EndpointConfigName=config_name)
     print(json.dumps({
