@@ -44,28 +44,29 @@ def prepare_model_from_environment() -> str | None:
     repo_id = os.environ.get("HF_MODEL_REPO", "").strip()
     filename = os.environ.get("HF_MODEL_FILENAME", "yolo11n.onnx").strip()
     token = os.environ.get("HF_TOKEN", "").strip()
-    if not filename:
-        raise RuntimeError("HF_MODEL_FILENAME cannot be empty.")
+    download_url = os.environ.get("MODEL_DOWNLOAD_URL", "").strip()
 
     if repo_id:
+        if not filename:
+            raise RuntimeError("HF_MODEL_FILENAME cannot be empty.")
         if not token:
             raise RuntimeError(
                 "HF_MODEL_REPO is configured, but HF_TOKEN is missing from Streamlit secrets."
             )
+        from huggingface_hub import hf_hub_download
+
+        path = Path(hf_hub_download(repo_id=repo_id, filename=filename, token=token))
+    elif download_url:
         if not filename:
             raise RuntimeError("HF_MODEL_FILENAME cannot be empty.")
-        from huggingface_hub import hf_hub_download
-        path = Path(hf_hub_download(repo_id=repo_id, filename=filename, token=token))
-    else:
-        download_url = os.environ.get("MODEL_DOWNLOAD_URL", "").strip()
-        if not download_url:
-            return None
         if Path(filename).name != filename:
-            raise RuntimeError("HF_MODEL_FILENAME for direct downloads must not contain directory components.")
+            raise RuntimeError(
+                "HF_MODEL_FILENAME for direct downloads must not contain directory components."
+            )
         if not download_url.lower().startswith("https://"):
             raise RuntimeError("MODEL_DOWNLOAD_URL must use HTTPS.")
 
-        target = Path(".cache") / Path(filename).name
+        target = Path(".cache") / filename
         target.parent.mkdir(parents=True, exist_ok=True)
         if not target.is_file() or target.stat().st_size == 0:
             partial = target.with_suffix(target.suffix + ".part")
@@ -80,6 +81,8 @@ def prepare_model_from_environment() -> str | None:
             finally:
                 partial.unlink(missing_ok=True)
         path = target
+    else:
+        return None
 
     path = _validate_model(path, expected)
     os.environ["MODEL_PATH"] = str(path)
