@@ -6,7 +6,7 @@ A CPU-first, tool-using AI agent for analysing prerecorded drone surveillance vi
 
 - **API:** FastAPI
 - **Video processing:** OpenCV; sample at 1 frame per second using video-relative timestamps
-- **Detection:** Roboflow-hosted RF-DETR (`rfdetr-medium`) by default; local YOLO11n ONNX/OpenCV DNN remains available as a fallback
+- **Detection:** Roboflow-hosted RF-DETR (`rfdetr-nano`) by default; local YOLO11n ONNX/OpenCV DNN remains available as a fallback
 - **Tracking:** timestamp-aware motion tracker with vehicle-class consensus and global Hungarian assignment
 - **Security rules:** deterministic restricted-zone intrusion detection on stored object tracks
 - **Agent:** Gemini 3.8 Flash via Google Gen AI SDK, with manually dispatched, schema-validated read-only function tools
@@ -71,9 +71,9 @@ The original `frame_records` table remains the source of truth for sampled frame
 
 ### Object detection
 
-The default detector uses Roboflow Serverless Cloud API with the ready-made **RF-DETR Medium** model alias (`rfdetr-medium`). This allows the application to run inference without first training or publishing a custom dataset. The Roboflow adapter converts returned center-based boxes into the application's standard pixel-coordinate `DetectionResult` format, so timestamp-aware tracking, restricted-zone rules and event indexing remain unchanged.
+The default detector uses Roboflow Serverless Cloud API with the ready-made **RF-DETR Nano** model alias (`rfdetr-nano`). This allows the application to run inference without first training or publishing a custom dataset. The Roboflow adapter converts returned center-based boxes into the application's standard pixel-coordinate `DetectionResult` format, so timestamp-aware tracking, restricted-zone rules and event indexing remain unchanged.
 
-Configure `DETECTOR_BACKEND=roboflow`, `ROBOFLOW_MODEL_ID=rfdetr-medium`, and optionally `ROBOFLOW_API_KEY` in the deployment environment. The pre-trained model alias is available through Roboflow's inference SDK; account/API access and hosted usage limits depend on Roboflow's current service terms. Keep the API key in backend secrets, never in Streamlit/browser code.
+Configure `DETECTOR_BACKEND=roboflow`, `ROBOFLOW_MODEL_ID=rfdetr-nano`, and optionally `ROBOFLOW_API_KEY` in the deployment environment. The pre-trained model alias is available through Roboflow's inference SDK; account/API access and hosted usage limits depend on Roboflow's current service terms. Keep the API key in backend secrets, never in Streamlit/browser code.
 
 The previous local **YOLO11n ONNX** detector remains available by setting `DETECTOR_BACKEND=opencv_dnn` and providing `MODEL_PATH`. Set `DETECTOR_BACKEND=none` to disable detection. The hosted model is a general-purpose detector, not a drone-specialist model; evaluate it on representative aerial footage, especially small and distant targets, before relying on it operationally.
 
