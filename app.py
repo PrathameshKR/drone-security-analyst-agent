@@ -1,13 +1,15 @@
 """Streamlit entry point for the Drone Security Analyst Agent."""
 from __future__ import annotations
-import os, threading, time, tempfile, math
+import os, threading, time
 from pathlib import Path
-from typing import Any
-import cv2
 import requests
 import streamlit as st
-from PIL import Image, ImageDraw
+from PIL import ImageDraw
 from streamlit_drawable_canvas import st_canvas
+
+from streamlit_app.api_client import APIClient
+from streamlit_app.geometry import normalize_canvas_polygon
+from streamlit_app.media import load_video_preview as _load_video_preview
 
 st.set_page_config(page_title="Drone Security Analyst", page_icon="🚁", layout="wide")
 
@@ -91,15 +93,7 @@ except Exception as exc:
     st.info("Check DATABASE_URL, package installation and Streamlit Cloud logs.")
     st.stop()
 
-def api(method: str, path: str, **kwargs: Any) -> Any:
-    response = requests.request(method, f"{API}{path}", timeout=kwargs.pop("timeout", 90), **kwargs)
-    if not response.ok:
-        try:
-            detail = response.json().get("detail", response.text)
-        except Exception:
-            detail = response.text
-        raise RuntimeError(f"API returned {response.status_code}: {detail}")
-    return None if response.status_code == 204 else response.json()
+api = APIClient(API)
 
 def load_videos() -> list[dict]:
     return api("GET", "/api/v1/videos")
@@ -108,45 +102,9 @@ def video_label(video: dict) -> str:
     return f"{video['original_filename']} · {video['duration_seconds']:.1f}s"
 
 @st.cache_data(show_spinner=False)
-def load_video_preview(video_id: str) -> tuple[Image.Image, int, int]:
+def load_video_preview(video_id: str):
     metadata = api("GET", f"/api/v1/videos/{video_id}")
-    suffix = Path(metadata["original_filename"]).suffix or ".mp4"
-    response = requests.get(f"{API}/api/v1/videos/{video_id}/file", timeout=90)
-    response.raise_for_status()
-    with tempfile.NamedTemporaryFile(suffix=suffix) as temp:
-        temp.write(response.content)
-        temp.flush()
-        capture = cv2.VideoCapture(temp.name)
-        ok, frame = capture.read()
-        capture.release()
-    if not ok:
-        raise RuntimeError("Could not decode a preview frame from this video.")
-    height, width = frame.shape[:2]
-    return Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)), width, height
-
-def normalize_canvas_polygon(obj: dict, canvas_width: int, canvas_height: int) -> list[dict]:
-    points = obj.get("points") or []
-    if len(points) < 3:
-        return []
-    # Fabric.js stores polygon vertices relative to the polygon centre.
-    left, top = float(obj.get("left", 0)), float(obj.get("top", 0))
-    width, height = float(obj.get("width", 0)), float(obj.get("height", 0))
-    sx = float(obj.get("scaleX", 1)) * (-1 if obj.get("flipX") else 1)
-    sy = float(obj.get("scaleY", 1)) * (-1 if obj.get("flipY") else 1)
-    angle = math.radians(float(obj.get("angle", 0)))
-    cos_a, sin_a = math.cos(angle), math.sin(angle)
-    origin_x = left + width * float(obj.get("scaleX", 1)) / 2
-    origin_y = top + height * float(obj.get("scaleY", 1)) / 2
-    normalized = []
-    for point in points:
-        px, py = float(point["x"]) * sx, float(point["y"]) * sy
-        x = origin_x + px * cos_a - py * sin_a
-        y = origin_y + px * sin_a + py * cos_a
-        normalized.append({
-            "x": max(0.0, min(1.0, x / canvas_width)),
-            "y": max(0.0, min(1.0, y / canvas_height)),
-        })
-    return normalized
+    return _load_video_preview(API, video_id, metadata)
 
 st.title("🚁 Drone Security Analyst")
 st.caption("Natural-language surveillance investigation · 1 FPS replay · CPU-first inference")
