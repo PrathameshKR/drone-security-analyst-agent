@@ -10,22 +10,22 @@ router = APIRouter()
 
 @router.get("/system")
 def system_info() -> dict[str, object]:
+    backend = settings.detector_backend.strip().lower()
+    remote = backend == "sagemaker"
+    hosted = backend in {"roboflow", "roboflow_hosted"}
     return {
-        "runtime": "hosted_inference" if settings.detector_backend.strip().lower() in {"roboflow", "roboflow_hosted"} else "cpu",
+        "runtime": "remote_gpu" if remote else ("hosted_inference" if hosted else "cpu"),
         "replay_sample_interval_seconds": settings.frame_sample_interval_seconds,
         "media_root": settings.media_root,
         "detector": {
             "backend": settings.detector_backend,
             "model_configured": (
-                bool(settings.roboflow_model_id)
-                if settings.detector_backend.strip().lower() in {"roboflow", "roboflow_hosted"}
-                else bool(settings.model_path)
+                bool(settings.aws_region and settings.sagemaker_endpoint_name)
+                if remote else (bool(settings.roboflow_model_id) if hosted else bool(settings.model_path))
             ),
-            "model_id": (
-                settings.roboflow_model_id
-                if settings.detector_backend.strip().lower() in {"roboflow", "roboflow_hosted"}
-                else None
-            ),
+            "model_id": settings.roboflow_model_id if hosted else None,
+            "endpoint_name": settings.sagemaker_endpoint_name if remote else None,
+            "region": settings.aws_region if remote else None,
         },
         "agent": {
             "provider": "gemini",
