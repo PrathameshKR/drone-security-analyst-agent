@@ -72,3 +72,26 @@ def test_model_loader_rejects_empty_model_filename(monkeypatch):
     monkeypatch.setenv("HF_MODEL_FILENAME", "")
     with pytest.raises(RuntimeError, match="HF_MODEL_FILENAME"):
         prepare_model_from_environment()
+
+
+def test_streamlit_page_renderers_are_importable():
+    from streamlit_app.pages.analyst import render_analyst
+    from streamlit_app.pages.library import render_library
+    from streamlit_app.pages.overview import render_active_session, render_overview
+
+    assert callable(render_overview)
+    assert callable(render_active_session)
+    assert callable(render_library)
+    assert callable(render_analyst)
+
+
+def test_api_client_surfaces_http_error_detail():
+    client = APIClient("http://127.0.0.1:8765")
+    response = Mock(ok=False, status_code=422, content=b'{"detail":"invalid payload"}')
+    response.json.return_value = {"detail": "invalid payload"}
+    response.text = '{"detail":"invalid payload"}'
+    response.reason = "Unprocessable Entity"
+    client.session.request = Mock(return_value=response)
+
+    with pytest.raises(RuntimeError, match="HTTP 422: invalid payload"):
+        client("POST", "/resource", json={})
