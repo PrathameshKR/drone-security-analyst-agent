@@ -12,8 +12,16 @@ def _show_analysis(api, session_id: str) -> None:
     summary = api("GET", f"/api/v1/sessions/{session_id}/summary")
     events = api("GET", f"/api/v1/sessions/{session_id}/events")
     telemetry = api("GET", f"/api/v1/sessions/{session_id}/telemetry")
-    tracks = api("GET", f"/api/v1/sessions/{session_id}/tracks")
-    frames = api("GET", f"/api/v1/sessions/{session_id}/frames?limit=500")
+    tracks = api("GET", f"/api/v1/sessions/{session_id}/tracks?limit=1000")
+
+    frames = []
+    offset = 0
+    while True:
+        page = api("GET", f"/api/v1/sessions/{session_id}/frames?limit=500&offset={offset}")
+        frames.extend(page)
+        if len(page) < 500:
+            break
+        offset += len(page)
 
     st.markdown("### Video analysis")
     if summary.get("summary"):
@@ -103,9 +111,9 @@ def render_overview(api, load_videos, video_label) -> None:
         type=["mp4", "mov", "avi", "mkv", "webm"],
         key="overview_video_upload",
     )
-
     upload_bytes = uploaded.getvalue() if uploaded is not None else None
     if uploaded is not None:
+        # Keep the preview compact so the action buttons and results remain prominent.
         st.video(upload_bytes, width=360)
 
     videos = []
@@ -122,14 +130,11 @@ def render_overview(api, load_videos, video_label) -> None:
         selected_id = None
 
     if uploaded is None and videos:
+        ids = [video["id"] for video in videos]
         selected_id = st.selectbox(
             "Or analyze a video already in your library",
-            options=[video["id"] for video in videos],
-            index=(
-                [video["id"] for video in videos].index(selected_id)
-                if selected_id in [video["id"] for video in videos]
-                else 0
-            ),
+            options=ids,
+            index=ids.index(selected_id) if selected_id in ids else 0,
             format_func=lambda value: video_label(
                 next(video for video in videos if video["id"] == value)
             ),
