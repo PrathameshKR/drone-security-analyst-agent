@@ -6,7 +6,7 @@ A CPU-first, tool-using AI agent for analysing prerecorded drone surveillance vi
 
 - **API:** FastAPI
 - **Video processing:** OpenCV; sample at 1 frame per second using video-relative timestamps
-- **Detection:** YOLO11n exported to ONNX, executed with OpenCV DNN on CPU
+- **Detection:** Roboflow-hosted RF-DETR (`rfdetr-medium`) by default; local YOLO11n ONNX/OpenCV DNN remains available as a fallback
 - **Tracking:** timestamp-aware motion tracker with vehicle-class consensus and global Hungarian assignment
 - **Security rules:** deterministic restricted-zone intrusion detection on stored object tracks
 - **Agent:** Gemini 3.8 Flash via Google Gen AI SDK, with manually dispatched, schema-validated read-only function tools
@@ -29,7 +29,7 @@ The replay processor is separate from the agent reasoning loop. It processes fra
 - Optionally create a deterministic simulated drone telemetry path for each analysis session, synchronized to video-relative seconds.
 - Store telemetry latitude, longitude, altitude, speed and heading as indexed time-series records; telemetry is explicitly marked as simulated.
 - Store source frame index, source timestamp and JPEG evidence thumbnail.
-- Save detections when an ONNX model is configured.
+- Run object detection through the configured detector backend (Roboflow hosted inference by default, or local ONNX when selected).
 - Index every sampled frame in `frame_index_states`, including frames with zero detections.
 - Store each detected object separately in `frame_objects` with source timestamp, frame index, class/label, confidence, bounding box, track ID and class-consensus metadata.
 - Backfill the searchable object index for historical frame records at startup; the backfill is idempotent and does not rerun video inference.
@@ -71,11 +71,11 @@ The original `frame_records` table remains the source of truth for sampled frame
 
 ### Object detection
 
-The initial model baseline is **YOLO11n (nano), COCO pretrained**, exported as a fixed-size FP32 ONNX model. Inference runs through OpenCV DNN with its CPU backend. The production requirements do not include PyTorch or Ultralytics.
+The default detector uses Roboflow Serverless Cloud API with the ready-made **RF-DETR Medium** model alias (`rfdetr-medium`). This allows the application to run inference without first training or publishing a custom dataset. The Roboflow adapter converts returned center-based boxes into the application's standard pixel-coordinate `DetectionResult` format, so timestamp-aware tracking, restricted-zone rules and event indexing remain unchanged.
 
-The detector adapter expects raw YOLO11 detection output with box coordinates and class scores, conventionally `[1, 84, 8400]` for the 80-class COCO model. It applies class-aware non-maximum suppression so overlapping detections from different classes do not suppress one another.
+Configure `DETECTOR_BACKEND=roboflow`, `ROBOFLOW_MODEL_ID=rfdetr-medium`, and optionally `ROBOFLOW_API_KEY` in the deployment environment. The pre-trained model alias is available through Roboflow's inference SDK; account/API access and hosted usage limits depend on Roboflow's current service terms. Keep the API key in backend secrets, never in Streamlit/browser code.
 
-The pretrained COCO model is a general-purpose baseline, not an aerial/drone-specialist detector. We must evaluate it on representative drone frames and later fine-tune or replace it if small/distant targets are missed.
+The previous local **YOLO11n ONNX** detector remains available by setting `DETECTOR_BACKEND=opencv_dnn` and providing `MODEL_PATH`. Set `DETECTOR_BACKEND=none` to disable detection. The hosted model is a general-purpose detector, not a drone-specialist model; evaluate it on representative aerial footage, especially small and distant targets, before relying on it operationally.
 
 ### Tracking
 
