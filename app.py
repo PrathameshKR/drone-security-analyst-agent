@@ -13,7 +13,8 @@ st.set_page_config(page_title="Drone Security Analyst", page_icon="🚁", layout
 
 # Streamlit secrets must be exported before importing the FastAPI settings module.
 for key in ("DATABASE_URL", "GEMINI_API_KEY", "GEMINI_MODEL", "MODEL_PATH",
-            "MODEL_DOWNLOAD_URL", "MODEL_SHA256", "MEDIA_ROOT", "MAX_VIDEO_FILE_MB"):
+            "MODEL_DOWNLOAD_URL", "MODEL_SHA256", "HF_TOKEN", "HF_MODEL_REPO",
+            "HF_MODEL_FILENAME", "MEDIA_ROOT", "MAX_VIDEO_FILE_MB"):
     try:
         value = st.secrets.get(key)
     except Exception:
@@ -22,24 +23,49 @@ for key in ("DATABASE_URL", "GEMINI_API_KEY", "GEMINI_MODEL", "MODEL_PATH",
         os.environ[key] = str(value)
 
 def _prepare_model() -> None:
-    if os.environ.get("MODEL_PATH") or not os.environ.get("MODEL_DOWNLOAD_URL"):
+    if os.environ.get("MODEL_PATH"):
         return
+
     import hashlib
     from pathlib import Path
-    target = Path(".cache/yolo11n.onnx")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    if not target.exists():
-        response = requests.get(os.environ["MODEL_DOWNLOAD_URL"], timeout=120)
-        response.raise_for_status()
-        target.write_bytes(response.content)
-    expected = os.environ.get("MODEL_SHA256", "").strip().lower()
-    if expected:
-        actual = hashlib.sha256(target.read_bytes()).hexdigest()
-        if actual != expected:
-            target.unlink(missing_ok=True)
-            raise RuntimeError("ONNX model SHA-256 does not match MODEL_SHA256.")
-    os.environ["MODEL_PATH"] = str(target.resolve())
 
+    expected = os.environ.get("MODEL_SHA256", "").strip().lower()
+    repo_id = os.environ.get("HF_MODEL_REPO", "").strip()
+    filename = os.environ.get("HF_MODEL_FILENAME", "yolo11n.onnx").strip()
+    token = os.environ.get("HF_TOKEN", "").strip()
+
+    if repo_id:
+        if not token:
+            raise RuntimeError("HF_MODEL_REPO is configured, but HF_TOKEN is missing from Streamlit secrets.")
+        from huggingface_hub import hf_hub_download
+        model_path = Path(hf_hub_download(
+            repo_id=repo_id,
+            filename=filename,
+            token=token,
+        ))
+    elif os.environ.get("MODEL_DOWNLOAD_URL"):
+        target = Path(".cache/yolo11n.onnx")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if not target.exists():
+            with requests.get(os.environ["MODEL_DOWNLOAD_URL"], stream=True, timeout=(15, 300)) as response:
+                response.raise_for_status()
+                with target.open("wb") as output:
+                    for chunk in response.iter_content(chunk_size=1024 * 1024):
+                        if chunk:
+                            output.write(chunk)
+        model_path = target
+    else:
+        return
+
+    if expected:
+        digest = hashlib.sha256()
+        with model_path.open("rb") as model_file:
+            for chunk in iter(lambda: model_file.read(1024 * 1024), b""):
+                digest.update(chunk)
+        if digest.hexdigest() != expected:
+            raise RuntimeError("ONNX model SHA-256 does not match MODEL_SHA256.")
+
+    os.environ["MODEL_PATH"] = str(model_path.resolve())
 @st.cache_resource
 def _start_backend() -> str:
     _prepare_model()
@@ -132,7 +158,7 @@ with st.sidebar:
         st.success("Application online")
         st.caption(f"Detector: {'configured' if system['detector']['model_configured'] else 'not configured'}")
         if not system["detector"]["model_configured"]:
-            st.warning("Object detection is not configured. Add MODEL_DOWNLOAD_URL (and preferably MODEL_SHA256) to Streamlit secrets to enable detections and intrusion alerts.")
+            st.warning("Object detection is not configured. Add HF_MODEL_REPO, HF_MODEL_FILENAME and HF_TOKEN (and preferably MODEL_SHA256) to Streamlit secrets to enable detections and intrusion alerts.")
         st.caption(f"Gemini: {'configured' if system['agent']['configured'] else 'not configured'}")
         st.caption(f"Database: {system['database']['backend']}")
     except Exception as exc:
