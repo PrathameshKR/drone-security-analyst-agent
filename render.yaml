@@ -9,8 +9,14 @@ services:
         value: production
       - key: MEDIA_ROOT
         value: /var/data/media
-      - key: MODEL_PATH
+      - key: DETECTOR_BACKEND
+        value: sagemaker
+      - key: AWS_REGION
         sync: false
+      - key: SAGEMAKER_ENDPOINT_NAME
+        sync: false
+      - key: MODEL_PATH
+        value: ""
       - key: GEMINI_API_KEY
         sync: false
       - key: DATABASE_URL
