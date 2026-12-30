@@ -1,6 +1,6 @@
 # Streamlit Community Cloud deployment
 
-This branch adds a Streamlit entry point and retains the existing surveillance services. Streamlit starts FastAPI on an internal loopback port and calls its routes locally. The React/Vite frontend is not used by this deployment.
+This branch adds a Streamlit entry point and retains the existing surveillance services. Streamlit starts FastAPI on an internal loopback port and calls its routes locally. The React/Vite frontend is not used for this deployment.
 
 ## Database choice: built-in SQLite
 
@@ -27,16 +27,24 @@ GEMINI_MODEL = "gemini-3.8-flash"
 
 Do not add DATABASE_URL; leaving it unset selects SQLite. Keep secrets out of Git.
 
-## Optional detector model
+## Private YOLO ONNX model (Hugging Face)
 
-The YOLO ONNX model is not committed to Git. To enable CPU detection, host a compatible YOLO11n ONNX file at a stable HTTPS URL and add:
+The YOLO ONNX model is hosted in a private Hugging Face repository and is downloaded by the app at startup. For this deployment, the repository is `dodopi/flytbase-yolo-model` and the expected filename is `yolo11n.onnx` (change the filename secret if your uploaded file uses a different name).
+
+Create a Hugging Face read token with access to this private repository. Add the following to Streamlit Community Cloud → App → Settings → Secrets:
 
 ```toml
-MODEL_DOWNLOAD_URL = "https://your-model-host/yolo11n.onnx"
+HF_TOKEN = "hf_your_read_token"
+HF_MODEL_REPO = "dodopi/flytbase-yolo-model"
+HF_MODEL_FILENAME = "yolo11n.onnx"
 MODEL_SHA256 = "the-64-character-sha256-of-the-file"
 ```
 
-The app downloads the model into its ephemeral local cache at startup and verifies SHA-256 when supplied. Without a configured model, the interface can still upload and catalogue videos, but it will not produce object detections or intrusion alerts.
+`HF_TOKEN` must remain in Streamlit Secrets and must never be committed to Git or shared publicly. Prefer a fine-grained read-only token restricted to this model repository. The app uses `huggingface_hub` to download the private file and verifies SHA-256 when supplied.
+
+An optional `MODEL_DOWNLOAD_URL` remains supported as a fallback for models hosted at a direct HTTPS URL. Do not configure both model sources unless you intentionally want the Hugging Face repository to take precedence.
+
+Without a configured model, the interface can still upload and catalogue videos, but it will not produce object detections or intrusion alerts.
 
 ## Important limitations
 
@@ -54,4 +62,4 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 
-Set GEMINI_API_KEY in the environment or in `.streamlit/secrets.toml`. Leave DATABASE_URL unset to use SQLite.
+Set GEMINI_API_KEY and the Hugging Face secrets in the environment or in `.streamlit/secrets.toml`. Leave DATABASE_URL unset to use SQLite.
