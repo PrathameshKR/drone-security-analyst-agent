@@ -10,13 +10,21 @@ router = APIRouter()
 
 @router.get("/system")
 def system_info() -> dict[str, object]:
+    backend = settings.detector_backend.strip().lower()
+    remote = backend == "sagemaker"
+    model_configured = (
+        bool(settings.aws_region and settings.sagemaker_endpoint_name)
+        if remote else bool(settings.model_path)
+    )
     return {
-        "runtime": "cpu",
+        "runtime": "remote_gpu" if remote else "cpu",
         "replay_sample_interval_seconds": settings.frame_sample_interval_seconds,
         "media_root": settings.media_root,
         "detector": {
-            "backend": "opencv_dnn",
-            "model_configured": bool(settings.model_path),
+            "backend": backend,
+            "model_configured": model_configured,
+            "endpoint_name": settings.sagemaker_endpoint_name if remote else None,
+            "region": settings.aws_region if remote else None,
         },
         "agent": {
             "provider": "gemini",
@@ -31,7 +39,6 @@ def system_info() -> dict[str, object]:
     }
 
 
-
 @router.get("/system/readiness")
 def system_readiness(db: Session = Depends(get_db)) -> dict[str, object]:
     """Verify that the API process can execute a simple database query."""
@@ -42,7 +49,6 @@ def system_readiness(db: Session = Depends(get_db)) -> dict[str, object]:
             status_code=503,
             detail="API process is running, but the database is not reachable.",
         ) from exc
-
     return {
         "status": "ready",
         "database_backend": db.get_bind().dialect.name,
