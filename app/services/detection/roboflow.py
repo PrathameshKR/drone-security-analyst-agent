@@ -5,6 +5,9 @@ import zlib
 import numpy as np
 
 from app.services.detection.base import DetectionResult
+from app.services.detection.opencv_yolo import COCO_LABELS
+
+COCO_LABEL_TO_ID = {label: index for index, label in enumerate(COCO_LABELS)}
 
 
 class RoboflowHostedDetector:
@@ -80,11 +83,15 @@ class RoboflowHostedDetector:
 
             raw_class_id = prediction.get("class_id")
             try:
-                class_id = int(raw_class_id) if raw_class_id is not None else (
-                    zlib.crc32(label.encode("utf-8")) & 0x7FFFFFFF
+                class_id = int(raw_class_id) if raw_class_id is not None else COCO_LABEL_TO_ID.get(
+                    label.strip().lower(),
+                    zlib.crc32(label.encode("utf-8")) & 0x7FFFFFFF,
                 )
             except (TypeError, ValueError):
-                class_id = zlib.crc32(label.encode("utf-8")) & 0x7FFFFFFF
+                class_id = COCO_LABEL_TO_ID.get(
+                    label.strip().lower(),
+                    zlib.crc32(label.encode("utf-8")) & 0x7FFFFFFF,
+                )
 
             detections.append(
                 DetectionResult(
