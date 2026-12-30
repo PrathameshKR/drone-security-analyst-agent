@@ -95,3 +95,9 @@ def test_api_client_surfaces_http_error_detail():
 
     with pytest.raises(RuntimeError, match="HTTP 422: invalid payload"):
         client("POST", "/resource", json={})
+
+
+def test_drawable_canvas_component_imports():
+    from streamlit_drawable_canvas import st_canvas
+
+    assert callable(st_canvas)
