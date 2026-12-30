@@ -15,7 +15,7 @@ class RoboflowHostedDetector:
 
     def __init__(
         self,
-        model_id: str = "rfdetr-medium",
+        model_id: str = "rfdetr-nano",
         api_url: str = "https://serverless.roboflow.com",
         api_key: str | None = None,
         confidence_threshold: float = 0.25,
