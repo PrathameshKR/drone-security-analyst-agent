@@ -12,7 +12,7 @@ class Settings(BaseSettings):
     detector_backend: str = "roboflow"
     roboflow_api_key: str | None = None
     roboflow_api_url: str = "https://serverless.roboflow.com"
-    roboflow_model_id: str = "rfdetr-medium"
+    roboflow_model_id: str = "rfdetr-nano"
 
     model_path: str | None = None
     model_input_size: int = 640
