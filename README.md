@@ -6,7 +6,7 @@ A CPU-first, tool-using AI agent for analysing prerecorded drone surveillance vi
 
 - **API:** FastAPI
 - **Video processing:** OpenCV; sample at 1 frame per second using video-relative timestamps
-- **Detection:** YOLO11n exported to ONNX, executed with OpenCV DNN on CPU
+- **Detection:** YOLO11n exported to ONNX; local OpenCV DNN CPU inference or hosted SageMaker GPU inference
 - **Tracking:** timestamp-aware motion tracker with vehicle-class consensus and global Hungarian assignment
 - **Security rules:** deterministic restricted-zone intrusion detection on stored object tracks
 - **Agent:** Gemini 3.8 Flash via Google Gen AI SDK, with manually dispatched, schema-validated read-only function tools
@@ -71,7 +71,7 @@ The original `frame_records` table remains the source of truth for sampled frame
 
 ### Object detection
 
-The initial model baseline is **YOLO11n (nano), COCO pretrained**, exported as a fixed-size FP32 ONNX model. Inference runs through OpenCV DNN with its CPU backend. The production requirements do not include PyTorch or Ultralytics.
+The initial model baseline is **YOLO11n (nano), COCO pretrained**, exported as a fixed-size FP32 ONNX model. It can run locally through OpenCV DNN on CPU or remotely through a SageMaker real-time GPU endpoint using ONNX Runtime CUDA. The production API does not need PyTorch or Ultralytics.
 
 The detector adapter expects raw YOLO11 detection output with box coordinates and class scores, conventionally `[1, 84, 8400]` for the 80-class COCO model. It applies class-aware non-maximum suppression so overlapping detections from different classes do not suppress one another.
 
@@ -150,7 +150,7 @@ python scripts/export_yolo_onnx.py --weights yolo11n.pt --output models/yolo11n.
 
 This uses a fixed 640x640 input, FP32 weights and CPU export. The model is not committed to Git; `*.pt` and `*.onnx` files are ignored.
 
-Set these values in your local `.env` after export:
+Set these values in your local `.env` after export when using local CPU inference:
 
 ```text
 MODEL_PATH=./models/yolo11n.onnx
@@ -159,7 +159,7 @@ MODEL_CONFIDENCE=0.25
 MODEL_NMS_IOU=0.45
 ```
 
-Restart the FastAPI process after changing `.env`.
+Restart the FastAPI process after changing `.env`. For hosted GPU inference, set `DETECTOR_BACKEND=sagemaker`, `AWS_REGION` and `SAGEMAKER_ENDPOINT_NAME` on the backend host instead of configuring `MODEL_PATH`. Follow [the SageMaker deployment guide](sagemaker/README.md) to build the inference image and create the endpoint.
 
 ## Validate ONNX on an image
 
@@ -261,7 +261,7 @@ All video and session endpoints are under `/api/v1`.
 6. Retrieve the automatically generated one-line summary with `GET /api/v1/sessions/{session_id}/summary`.
 7. Retrieve indexed frames with `GET /api/v1/sessions/{session_id}/frames`.
 
-When `MODEL_PATH` is empty, the replay still indexes frames and creates thumbnails, but detections remain empty. When the model is configured, each sampled frame is passed through the detector and tracker, and its detection records are stored with that session.
+When `DETECTOR_BACKEND=disabled`, replay indexes frames and creates thumbnails without detections. With `DETECTOR_BACKEND=opencv`, set `MODEL_PATH`; with `DETECTOR_BACKEND=sagemaker`, configure the endpoint and AWS region. Each sampled frame is then passed through the selected detector and existing tracker.
 
 ## Database configuration
 
@@ -296,7 +296,7 @@ Ultralytics states that its YOLO code and trained models are available under AGP
 
 ## Development principles
 
-- CPU-first; no GPU runtime assumption.
+- 1 FPS replay sampling by default; detector inference may run locally on CPU or remotely on SageMaker GPU.
 - 1 FPS replay sampling by default.
 - Use video-relative timestamps for evidence, not wall-clock timestamps.
 - Deterministic rules should handle measurable alerts; Gemini should interpret stored evidence, not invent detections.
