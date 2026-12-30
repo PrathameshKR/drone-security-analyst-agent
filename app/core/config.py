@@ -9,10 +9,13 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
+    detector_backend: str = "opencv"
     model_path: str | None = None
     model_input_size: int = 640
     model_confidence: float = 0.25
     model_nms_iou: float = 0.45
+    aws_region: str | None = None
+    sagemaker_endpoint_name: str | None = None
 
     frame_sample_interval_seconds: int = 1
     max_video_file_mb: int = 1000
