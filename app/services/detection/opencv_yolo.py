@@ -198,12 +198,33 @@ class OpenCVDNNYoloDetector:
         )
 
 
-def build_detector() -> OpenCVDNNYoloDetector | None:
-    if not settings.model_path:
+def build_detector():
+    """Build the configured detector while preserving the OpenCV YOLO fallback."""
+    backend = settings.detector_backend.strip().lower()
+
+    if backend in {"roboflow", "roboflow_hosted"}:
+        from app.services.detection.roboflow import RoboflowHostedDetector
+
+        return RoboflowHostedDetector(
+            model_id=settings.roboflow_model_id,
+            api_url=settings.roboflow_api_url,
+            api_key=settings.roboflow_api_key,
+            confidence_threshold=settings.model_confidence,
+        )
+
+    if backend in {"opencv_dnn", "opencv", "yolo"}:
+        if not settings.model_path:
+            return None
+        return OpenCVDNNYoloDetector(
+            model_path=settings.model_path,
+            input_size=settings.model_input_size,
+            confidence_threshold=settings.model_confidence,
+            nms_threshold=settings.model_nms_iou,
+        )
+
+    if backend in {"none", "disabled"}:
         return None
-    return OpenCVDNNYoloDetector(
-        model_path=settings.model_path,
-        input_size=settings.model_input_size,
-        confidence_threshold=settings.model_confidence,
-        nms_threshold=settings.model_nms_iou,
+
+    raise ValueError(
+        "Unsupported DETECTOR_BACKEND. Choose roboflow, opencv_dnn, or none."
     )
