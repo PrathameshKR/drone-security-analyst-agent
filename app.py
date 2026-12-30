@@ -1,7 +1,6 @@
 """Streamlit entry point for the Drone Security Analyst Agent."""
 from __future__ import annotations
 import os, threading, time
-from pathlib import Path
 import requests
 import streamlit as st
 from PIL import ImageDraw
