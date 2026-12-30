@@ -6,7 +6,7 @@ A CPU-first, tool-using AI agent for analysing prerecorded drone surveillance vi
 
 - **API:** FastAPI
 - **Video processing:** OpenCV; sample at 1 frame per second using video-relative timestamps
-- **Detection:** Roboflow-hosted RF-DETR (`rfdetr-nano`) by default; local YOLO11n ONNX/OpenCV DNN remains available as a fallback
+- **Detection:** Roboflow-hosted RF-DETR (`rfdetr-nano`) by default; SageMaker-hosted YOLO11n ONNX GPU inference and local YOLO11n ONNX/OpenCV DNN are also available
 - **Tracking:** timestamp-aware motion tracker with vehicle-class consensus and global Hungarian assignment
 - **Security rules:** deterministic restricted-zone intrusion detection on stored object tracks
 - **Agent:** Gemini 3.8 Flash via Google Gen AI SDK, with manually dispatched, schema-validated read-only function tools
@@ -75,7 +75,7 @@ The default detector uses Roboflow Serverless Cloud API with the ready-made **RF
 
 Configure `DETECTOR_BACKEND=roboflow`, `ROBOFLOW_MODEL_ID=rfdetr-nano`, and optionally `ROBOFLOW_API_KEY` in the deployment environment. The pre-trained model alias is available through Roboflow's inference SDK; account/API access and hosted usage limits depend on Roboflow's current service terms. Keep the API key in backend secrets, never in Streamlit/browser code.
 
-The previous local **YOLO11n ONNX** detector remains available by setting `DETECTOR_BACKEND=opencv_dnn` and providing `MODEL_PATH`. Set `DETECTOR_BACKEND=none` to disable detection. The hosted model is a general-purpose detector, not a drone-specialist model; evaluate it on representative aerial footage, especially small and distant targets, before relying on it operationally.
+The previous local **YOLO11n ONNX** detector remains available by setting `DETECTOR_BACKEND=opencv_dnn` and providing `MODEL_PATH`. A SageMaker real-time GPU backend is also available: set `DETECTOR_BACKEND=sagemaker`, `AWS_REGION`, and `SAGEMAKER_ENDPOINT_NAME` on the backend service. See [SageMaker GPU inference deployment](sagemaker/README.md) for the custom inference container and AWS deployment steps. Set `DETECTOR_BACKEND=none` to disable detection. The hosted model is a general-purpose detector, not a drone-specialist model; evaluate it on representative aerial footage, especially small and distant targets, before relying on it operationally.
 
 ### Tracking
 
