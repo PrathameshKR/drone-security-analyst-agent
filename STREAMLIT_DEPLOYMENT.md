@@ -36,7 +36,7 @@ MODEL_DOWNLOAD_URL = "https://your-model-host/yolo11n.onnx"
 MODEL_SHA256 = "the-64-character-sha256-of-the-file"
 ```
 
-The app downloads the model into its ephemeral local cache at startup and verifies SHA-256 when supplied.
+The app downloads the model into its ephemeral local cache at startup and verifies SHA-256 when supplied. Without a configured model, the interface can still upload and catalogue videos, but it will not produce object detections or intrusion alerts.
 
 ## Important limitations
 
