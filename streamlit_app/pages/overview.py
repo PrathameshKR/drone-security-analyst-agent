@@ -24,14 +24,23 @@ def render_active_session(api, active_id: str) -> None:
             st.info("Analysis is running. Progress refreshes automatically.")
         elif session["status"] == "completed":
             summary = api("GET", f"/api/v1/sessions/{active_id}/summary")
-            st.success(summary.get("summary") or "Analysis completed; summary unavailable.")
-            events = api("GET", f"/api/v1/sessions/{active_id}/events")
-            st.markdown("#### Security events")
-            st.dataframe(events, use_container_width=True)
-            telemetry_rows = api("GET", f"/api/v1/sessions/{active_id}/telemetry")
-            if telemetry_rows:
-                st.markdown("#### Simulated telemetry")
-                st.dataframe(telemetry_rows, use_container_width=True)
+            if summary.get("summary"):
+                st.success(summary["summary"])
+            elif summary.get("status") == "failed":
+                st.warning(summary.get("error_message") or "The video summary could not be generated.")
+            else:
+                st.info("Analysis completed. The one-line summary is not available yet.")
+            if st.button("Load completed analysis details", key=f"details_{active_id}"):
+                events = api("GET", f"/api/v1/sessions/{active_id}/events")
+                st.markdown("#### Security events")
+                if events:
+                    st.dataframe(events, use_container_width=True)
+                else:
+                    st.info("No security events were recorded.")
+                telemetry_rows = api("GET", f"/api/v1/sessions/{active_id}/telemetry")
+                if telemetry_rows:
+                    st.markdown("#### Simulated telemetry")
+                    st.dataframe(telemetry_rows, use_container_width=True)
         elif session["status"] == "failed":
             st.error(session.get("error_message") or "Analysis failed.")
     except Exception as exc:
@@ -71,7 +80,8 @@ def render_overview(api, load_videos, video_label) -> None:
         selected_id = st.selectbox("Source video", ids, index=default_index,
             format_func=lambda value: video_label(next(v for v in videos if v["id"] == value)))
         telemetry_enabled = st.checkbox("Generate simulated drone telemetry", value=True)
-        interval = st.select_slider("Frame sampling interval (seconds)", options=[1, 2, 3, 5], value=1)
+        interval = 1
+        st.caption("Frame sampling interval: 1 second (1 FPS).")
         telemetry = None
         if telemetry_enabled:
             a, b = st.columns(2)
@@ -84,7 +94,7 @@ def render_overview(api, load_videos, video_label) -> None:
             labels = st.text_input("Synthetic property checkpoints",
                 value="Main gate, Garage, North perimeter, Loading bay")
             telemetry = {"start_latitude": lat, "start_longitude": lon, "altitude_m": altitude,
-                "speed_mps": speed, "heading_degrees": heading, "sample_interval_seconds": 1,
+                "speed_mps": speed, "heading_degrees": heading, "sample_interval_seconds": interval,
                 "location_labels": [x.strip() for x in labels.split(",") if x.strip()]}
         if st.button("Create analysis session", type="primary"):
             try:
