@@ -21,7 +21,26 @@ def render_active_session(api, active_id: str) -> None:
             st.success("Analysis queued.")
             st.rerun()
         elif session["status"] in {"queued", "processing"}:
-            st.info("Analysis is running. Progress refreshes automatically.")
+            st.info("Analysis is running. Progress and intrusion alerts refresh automatically.")
+            live_events = api("GET", f"/api/v1/sessions/{active_id}/events")
+            if live_events:
+                st.markdown("#### Live intrusion alerts")
+                for event in live_events:
+                    with st.container(border=True):
+                        st.write(f"**{event['observed_label']} entered {event['zone_name']}**")
+                        st.caption(
+                            f"{event['severity'].upper()} · "
+                            f"{event['entry_timestamp_seconds']:.1f}s · "
+                            f"Track {event['track_id']} · "
+                            f"Confidence {event['confidence']:.2f}"
+                        )
+                        context = event.get("telemetry_context")
+                        if context:
+                            st.caption(
+                                f"Location: {context.get('location_label') or 'Unlabelled'} · "
+                                f"{context.get('latitude', 0):.5f}, "
+                                f"{context.get('longitude', 0):.5f}"
+                            )
         elif session["status"] == "completed":
             summary = api("GET", f"/api/v1/sessions/{active_id}/summary")
             if summary.get("summary"):
