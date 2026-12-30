@@ -54,7 +54,7 @@ The Streamlit interface is split into focused modules under `streamlit_app/pages
 - `analyst.py` handles natural-language investigations.
 - Shared API, media, geometry and model-loading logic lives in `streamlit_app/`.
 
-The active-session panel refreshes every three seconds without requiring a manual page refresh. The restricted-zone editor retains the in-progress polygon draft in Streamlit session state across reruns; use **Clear draft** to intentionally discard it. Saving a zone persists it against the source video, so it is copied into future sessions by the backend.
+The active-session panel refreshes every three seconds without requiring a manual page refresh, including live intrusion alerts while replay processing is underway. The completed summary is displayed automatically; detailed event and telemetry tables are loaded on demand and retained in the UI. The restricted-zone editor retains the in-progress polygon draft in Streamlit session state across reruns; use **Clear draft** to intentionally discard it. Replay sampling is fixed at 1 FPS in this dashboard. Saving a zone persists it against the source video, so it is copied into future sessions by the backend.
 
 The model loader validates configured model paths, non-empty model files, optional SHA-256 checksums, HTTPS direct-download URLs and model filenames. A private Hugging Face model is preferred when `HF_MODEL_REPO` is set.
 
