@@ -102,11 +102,17 @@ def normalize_canvas_polygon(obj: dict, canvas_width: int, canvas_height: int) -
     points = obj.get("points") or []
     if len(points) < 3:
         return []
-    offset = obj.get("pathOffset") or {"x": 0, "y": 0}
+    # Fabric.js stores polygon vertices relative to the polygon centre.
+    # Translate and scale those local vertices into canvas pixel coordinates.
     left, top = float(obj.get("left", 0)), float(obj.get("top", 0))
+    width, height = float(obj.get("width", 0)), float(obj.get("height", 0))
     sx, sy = float(obj.get("scaleX", 1)), float(obj.get("scaleY", 1))
-    return [{"x": max(0.0, min(1.0, (left + (float(p["x"]) - float(offset["x"])) * sx) / canvas_width)),
-             "y": max(0.0, min(1.0, (top + (float(p["y"]) - float(offset["y"])) * sy) / canvas_height))} for p in points]
+    origin_x = left + (width * sx / 2)
+    origin_y = top + (height * sy / 2)
+    return [{
+        "x": max(0.0, min(1.0, (origin_x + float(p["x"]) * sx) / canvas_width)),
+        "y": max(0.0, min(1.0, (origin_y + float(p["y"]) * sy) / canvas_height)),
+    } for p in points]
 
 st.title("🚁 Drone Security Analyst")
 st.caption("Natural-language surveillance investigation · 1 FPS replay · CPU-first inference")
@@ -262,7 +268,7 @@ with library_tab:
             for saved_zone in saved_zones:
                 vertices = [(int(p["x"] * display_width), int(p["y"] * display_height)) for p in saved_zone["polygon"]]
                 overlay.polygon(vertices, fill=(255, 45, 45, 35), outline=(255, 45, 45, 230), width=3)
-            st.write("Draw a closed polygon by clicking at least three points. Double-click to finish.")
+            st.write("Click to add at least three vertices, then click the first vertex to close the polygon.")
             canvas = st_canvas(fill_color="rgba(255, 70, 70, 0.18)", stroke_width=3,
                 stroke_color="#ff3b30", background_image=preview, update_streamlit=True,
                 height=display_height, width=display_width, drawing_mode="polygon",
@@ -273,7 +279,7 @@ with library_tab:
             selected_classes = st.multiselect("Objects monitored inside this zone", list(class_choices),
                 default=["Person", "Car", "Motorcycle", "Bus", "Truck"])
             objects = (canvas.json_data or {}).get("objects", []) if canvas.json_data else []
-            polygon_objects = [obj for obj in objects if obj.get("type") == "polygon"]
+            polygon_objects = [obj for obj in objects if str(obj.get("type", "")).lower() == "polygon"]
             if st.button("Save restricted zone", type="primary", disabled=not polygon_objects or not selected_classes):
                 polygon = normalize_canvas_polygon(polygon_objects[-1], display_width, display_height)
                 if len(polygon) < 3:
