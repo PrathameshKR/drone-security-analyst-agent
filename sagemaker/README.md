@@ -77,7 +77,10 @@ MODEL_CONFIDENCE=0.25
 MODEL_NMS_IOU=0.45
 ```
 
-The backend calls SageMaker Runtime with JPEG bytes. The endpoint returns
+The backend calls SageMaker Runtime with JPEG bytes. If the backend runs on Render, also
+add its IAM identity's \`AWS_ACCESS_KEY_ID\` and \`AWS_SECRET_ACCESS_KEY\` as secret
+backend environment variables; grant only \`sagemaker:InvokeEndpoint\` for this endpoint.
+For a backend running on AWS, use an attached IAM role instead. The endpoint returns
 COCO class IDs, labels, confidence and bounding boxes in original frame pixels.
 The existing tracker therefore continues receiving the same `DetectionResult`
 contract. Keep AWS credentials out of Streamlit/React/browser variables.
