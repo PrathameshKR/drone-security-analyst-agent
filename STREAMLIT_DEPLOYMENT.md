@@ -46,6 +46,31 @@ An optional `MODEL_DOWNLOAD_URL` remains supported as a fallback for models host
 
 Without a configured model, the interface can still upload and catalogue videos, but it will not produce object detections or intrusion alerts.
 
+## Dashboard runtime improvements
+
+The Streamlit interface is split into focused modules under `streamlit_app/pages/`:
+- `overview.py` handles upload, replay configuration, telemetry inputs and the active session.
+- `library.py` handles video browsing, restricted-zone drawing and alert review.
+- `analyst.py` handles natural-language investigations.
+- Shared API, media, geometry and model-loading logic lives in `streamlit_app/`.
+
+The active-session panel refreshes every three seconds without requiring a manual page refresh. The restricted-zone editor retains the in-progress polygon draft in Streamlit session state across reruns; use **Clear draft** to intentionally discard it. Saving a zone persists it against the source video, so it is copied into future sessions by the backend.
+
+The model loader validates configured model paths, non-empty model files, optional SHA-256 checksums, HTTPS direct-download URLs and model filenames. A private Hugging Face model is preferred when `HF_MODEL_REPO` is set.
+
+## Deployment verification checklist
+
+After deployment:
+1. Confirm the sidebar reports the application online.
+2. Confirm the detector and Gemini statuses are configured.
+3. Upload a short test video and confirm it appears in the video library.
+4. Create a session with simulated telemetry enabled and a 1-second sampling interval.
+5. Run analysis and verify that the status updates automatically and a one-line summary appears on completion.
+6. Draw and save a restricted zone, then create a new session to verify the zone is applied.
+7. Open AI Analyst and ask a question grounded in the uploaded video.
+
+Do not expose `HF_TOKEN`, `GEMINI_API_KEY`, database credentials or other secrets in Git, screenshots or logs.
+
 ## Important limitations
 
 - SQLite stores metadata, detections, events, telemetry and audit rows locally in the app container. Its data is ephemeral on Streamlit Community Cloud.
