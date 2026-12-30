@@ -1,6 +1,6 @@
 """Streamlit entry point for the Drone Security Analyst Agent."""
 from __future__ import annotations
-import os, threading, time, tempfile
+import os, threading, time, tempfile, math
 from pathlib import Path
 from typing import Any
 import cv2
@@ -103,16 +103,24 @@ def normalize_canvas_polygon(obj: dict, canvas_width: int, canvas_height: int) -
     if len(points) < 3:
         return []
     # Fabric.js stores polygon vertices relative to the polygon centre.
-    # Translate and scale those local vertices into canvas pixel coordinates.
     left, top = float(obj.get("left", 0)), float(obj.get("top", 0))
     width, height = float(obj.get("width", 0)), float(obj.get("height", 0))
-    sx, sy = float(obj.get("scaleX", 1)), float(obj.get("scaleY", 1))
-    origin_x = left + (width * sx / 2)
-    origin_y = top + (height * sy / 2)
-    return [{
-        "x": max(0.0, min(1.0, (origin_x + float(p["x"]) * sx) / canvas_width)),
-        "y": max(0.0, min(1.0, (origin_y + float(p["y"]) * sy) / canvas_height)),
-    } for p in points]
+    sx = float(obj.get("scaleX", 1)) * (-1 if obj.get("flipX") else 1)
+    sy = float(obj.get("scaleY", 1)) * (-1 if obj.get("flipY") else 1)
+    angle = math.radians(float(obj.get("angle", 0)))
+    cos_a, sin_a = math.cos(angle), math.sin(angle)
+    origin_x = left + width * float(obj.get("scaleX", 1)) / 2
+    origin_y = top + height * float(obj.get("scaleY", 1)) / 2
+    normalized = []
+    for point in points:
+        px, py = float(point["x"]) * sx, float(point["y"]) * sy
+        x = origin_x + px * cos_a - py * sin_a
+        y = origin_y + px * sin_a + py * cos_a
+        normalized.append({
+            "x": max(0.0, min(1.0, x / canvas_width)),
+            "y": max(0.0, min(1.0, y / canvas_height)),
+        })
+    return normalized
 
 st.title("🚁 Drone Security Analyst")
 st.caption("Natural-language surveillance investigation · 1 FPS replay · CPU-first inference")
