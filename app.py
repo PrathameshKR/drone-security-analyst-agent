@@ -31,11 +31,13 @@ def _prepare_model() -> None:
     if not target.exists():
         response = requests.get(os.environ["MODEL_DOWNLOAD_URL"], timeout=120)
         response.raise_for_status()
-        content = response.content
-        expected = os.environ.get("MODEL_SHA256", "").strip().lower()
-        if expected and hashlib.sha256(content).hexdigest() != expected:
-            raise RuntimeError("Downloaded ONNX model SHA-256 does not match MODEL_SHA256.")
-        target.write_bytes(content)
+        target.write_bytes(response.content)
+    expected = os.environ.get("MODEL_SHA256", "").strip().lower()
+    if expected:
+        actual = hashlib.sha256(target.read_bytes()).hexdigest()
+        if actual != expected:
+            target.unlink(missing_ok=True)
+            raise RuntimeError("ONNX model SHA-256 does not match MODEL_SHA256.")
     os.environ["MODEL_PATH"] = str(target.resolve())
 
 @st.cache_resource
@@ -115,6 +117,8 @@ with st.sidebar:
         system = api("GET", "/api/v1/system")
         st.success("Application online")
         st.caption(f"Detector: {'configured' if system['detector']['model_configured'] else 'not configured'}")
+        if not system["detector"]["model_configured"]:
+            st.warning("Object detection is not configured. Add MODEL_DOWNLOAD_URL (and preferably MODEL_SHA256) to Streamlit secrets to enable detections and intrusion alerts.")
         st.caption(f"Gemini: {'configured' if system['agent']['configured'] else 'not configured'}")
         st.caption(f"Database: {system['database']['backend']}")
     except Exception as exc:
