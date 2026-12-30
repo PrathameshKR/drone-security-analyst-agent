@@ -3,12 +3,15 @@ from __future__ import annotations
 
 import streamlit as st
 from PIL import ImageDraw
-from streamlit_drawable_canvas import st_canvas
 
 from streamlit_app.geometry import normalize_canvas_polygon
 
 
 def render_library(api, load_videos, video_label, load_video_preview) -> None:
+    # Import lazily so non-UI tooling can import this page without registering
+    # the third-party custom component at module import time.
+    from streamlit_drawable_canvas import st_canvas
+
     st.subheader("Video library and restricted-zone editor")
     try:
         videos = load_videos()
