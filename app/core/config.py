@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     model_input_size: int = 640
     model_confidence: float = 0.25
     model_nms_iou: float = 0.45
+    aws_region: str | None = None
+    sagemaker_endpoint_name: str | None = None
 
     frame_sample_interval_seconds: int = 1
     max_video_file_mb: int = 1000
