@@ -45,7 +45,7 @@ def render_active_session(api, active_id: str) -> None:
             summary = api("GET", f"/api/v1/sessions/{active_id}/summary")
             if summary.get("summary"):
                 st.success(summary["summary"])
-            elif summary.get("status") == "failed":
+            elif summary.get("status") == "unavailable":
                 st.warning(summary.get("error_message") or "The video summary could not be generated.")
             else:
                 st.info("Analysis completed. The one-line summary is not available yet.")
