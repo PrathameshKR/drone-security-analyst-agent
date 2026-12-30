@@ -199,17 +199,28 @@ class OpenCVDNNYoloDetector:
 
 
 def build_detector():
-    """Build the configured detector while preserving the OpenCV YOLO fallback."""
+    """Build Roboflow, SageMaker, local ONNX, or disabled detector."""
     backend = settings.detector_backend.strip().lower()
 
     if backend in {"roboflow", "roboflow_hosted"}:
         from app.services.detection.roboflow import RoboflowHostedDetector
-
         return RoboflowHostedDetector(
             model_id=settings.roboflow_model_id,
             api_url=settings.roboflow_api_url,
             api_key=settings.roboflow_api_key or None,
             confidence_threshold=settings.model_confidence,
+        )
+
+    if backend == "sagemaker":
+        from app.services.detection.sagemaker import SageMakerDetector
+        if not settings.aws_region or not settings.sagemaker_endpoint_name:
+            raise RuntimeError(
+                "SAGEMAKER detector selected but AWS_REGION or "
+                "SAGEMAKER_ENDPOINT_NAME is missing"
+            )
+        return SageMakerDetector(
+            endpoint_name=settings.sagemaker_endpoint_name,
+            region_name=settings.aws_region,
         )
 
     if backend in {"opencv_dnn", "opencv", "yolo"}:
@@ -226,5 +237,5 @@ def build_detector():
         return None
 
     raise ValueError(
-        "Unsupported DETECTOR_BACKEND. Choose roboflow, opencv_dnn, or none."
+        "Unsupported DETECTOR_BACKEND. Choose roboflow, sagemaker, opencv_dnn, or none."
     )
