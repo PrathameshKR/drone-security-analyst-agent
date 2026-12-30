@@ -63,3 +63,12 @@ def test_model_loader_rejects_missing_explicit_path(tmp_path, monkeypatch):
     monkeypatch.delenv("MODEL_SHA256", raising=False)
     with pytest.raises(RuntimeError, match="does not exist"):
         prepare_model_from_environment()
+
+
+def test_model_loader_rejects_empty_model_filename(monkeypatch):
+    monkeypatch.delenv("MODEL_PATH", raising=False)
+    monkeypatch.delenv("HF_MODEL_REPO", raising=False)
+    monkeypatch.setenv("MODEL_DOWNLOAD_URL", "https://example.com/model.onnx")
+    monkeypatch.setenv("HF_MODEL_FILENAME", "")
+    with pytest.raises(RuntimeError, match="HF_MODEL_FILENAME"):
+        prepare_model_from_environment()
