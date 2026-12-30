@@ -9,6 +9,11 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
+    detector_backend: str = "roboflow"
+    roboflow_api_key: str | None = None
+    roboflow_api_url: str = "https://serverless.roboflow.com"
+    roboflow_model_id: str = "rfdetr-medium"
+
     model_path: str | None = None
     model_input_size: int = 640
     model_confidence: float = 0.25
